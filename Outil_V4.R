@@ -3530,6 +3530,14 @@ server <- function(input, output, session) {
   #  les siens.
   
   ecran_comparaison <- function() {
+    # Année proposée par défaut : la dernière renseignée chez au moins un
+    # service, pas l'année civile (souvent encore vide). isolate() : cette
+    # fonction est appelée depuis output$page, qui ne doit dépendre que de
+    # nav$ecran - sans lui, toute modification du référentiel
+    # reconstruirait l'écran entier et effacerait les choix en cours.
+    annee_defaut <- derniere_annee_renseignee(isolate(nav$ref))
+    annee_defaut <- if (is.na(annee_defaut)) as.integer(format(Sys.Date(), "%Y"))
+                    else as.integer(annee_defaut)
     tagList(
       div(class = "carte",
           h4("Comparer les services"),
@@ -3540,7 +3548,7 @@ server <- function(input, output, session) {
               "les années enregistrées."),
           fluidRow(
             column(3, numericInput("comp_annee", "Année de référence",
-                                   value = as.integer(format(Sys.Date(), "%Y")),
+                                   value = annee_defaut,
                                    min = 2000, max = 2100, step = 1)),
             column(5, uiOutput("comp_choix_indicateur")),
             column(4,
@@ -3576,6 +3584,15 @@ server <- function(input, output, session) {
     annee <- input$comp_annee
     if (is.null(annee) || !is.finite(annee)) return(NULL)
     d <- indicateurs_disponibles_annee(nav$ref, as.character(as.integer(annee)))
+    # Deux causes possibles d'une liste vide, deux messages : l'année n'a
+    # aucune donnée chez personne, ou des données existent mais aucun
+    # indicateur n'est coché « Évolution ». Les confondre envoyait
+    # l'utilisateur cocher des cases déjà cochées.
+    if (nrow(d) == 0) {
+      return(div(class = "aide",
+                 paste0("Aucun service n'a de données enregistrées pour ",
+                        as.integer(annee), ". Choisir une autre année de référence.")))
+    }
     # Seuls les indicateurs dont la case "Évolution" est cochée : c'est
     # le même réglage que celui qui pilote les courbes pluriannuelles,
     # donc un seul endroit a tenir a jour pour decider ce qui est
@@ -3584,8 +3601,8 @@ server <- function(input, output, session) {
     if (nrow(d) == 0) {
       return(div(class = "aide",
                  "Aucun indicateur n'est coché pour l'évolution sur cette année. ",
-                 "Ouvrir une année, onglet Indicateurs et calculs, modifier ",
-                 "l'indicateur voulu et cocher \"Évolution\"."))
+                 "Ouvrir une année, onglet Indicateurs et calculs, et cocher ",
+                 "la case \"Évolution\" de l'indicateur voulu dans le tableau."))
     }
     lib <- paste0(d$nom, " (", d$nb_perimetres, " service(s))")
     sel_actuel <- isolate(input$comp_indicateur)
@@ -3658,6 +3675,29 @@ server <- function(input, output, session) {
   # retenus (comparaison_services_possibles). Par défaut tout est
   # coché dans chaque panneau : la comparaison complète reste le point
   # de départ, le filtre sert à resserrer volontairement.
+  # Dernière sélection connue de chaque panneau de famille. Elle sert à
+  # distinguer deux situations où input$comp_perim_<famille> vaut NULL :
+  #   - le panneau n'a encore jamais été affiché -> tout cocher (défaut) ;
+  #   - l'utilisateur a TOUT décoché -> respecter ce choix.
+  # Sans cette mémoire, reconstruire les panneaux (en ajoutant un
+  # indicateur, par exemple) recochait toute une famille décochée.
+  comp_memo_selection <- reactiveValues()
+
+  observe({
+    d <- comp_services_avec_famille()
+    if (is.null(d) || nrow(d) == 0) return()
+    for (fid in unique(d$famille_id)) {
+      id_champ <- paste0("comp_perim_", slugifier(fid))
+      val <- input[[id_champ]]
+      if (!is.null(val)) {
+        comp_memo_selection[[id_champ]] <- val
+      } else if (!is.null(isolate(comp_memo_selection[[id_champ]]))) {
+        # NULL APRÈS une sélection connue : c'est un décochage complet.
+        comp_memo_selection[[id_champ]] <- character(0)
+      }
+    }
+  })
+
   output$comp_choix_services <- renderUI({
     d <- comp_services_avec_famille()
     if (is.null(d) || nrow(d) == 0) return(NULL)
@@ -3669,7 +3709,7 @@ server <- function(input, output, session) {
             sous <- d[d$famille_id == fid, , drop = FALSE]
             if (nrow(sous) == 0) return(NULL)
             id_champ <- paste0("comp_perim_", slugifier(fid))
-            sel <- isolate(input[[id_champ]])
+            sel <- isolate(comp_memo_selection[[id_champ]])
             if (is.null(sel)) sel <- sous$slug else sel <- sel[sel %in% sous$slug]
             div(class = "panneau-metier",
                 h5(sous$famille_nom[1]),

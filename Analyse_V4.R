@@ -328,6 +328,19 @@ indicateurs_disponibles_annee <- function(ref, annee, racine = DOSSIER_DONNEES) 
              stringsAsFactors = FALSE, row.names = NULL)
 }
 
+# La plus récente année renseignée chez AU MOINS UN périmètre du
+# référentiel, ou NA s'il n'y en a aucune. Sert d'année par défaut aux
+# écrans de comparaison : l'année civile en cours, elle, n'a souvent
+# encore aucune donnée (en octobre 2026, personne n'a saisi 2026), et
+# l'écran paraissait vide sans raison apparente.
+derniere_annee_renseignee <- function(ref, racine = DOSSIER_DONNEES) {
+  perims <- lister_perimetres(ref)
+  if (nrow(perims) == 0) return(NA_character_)
+  annees <- unlist(lapply(perims$slug, function(s) annees_renseignees(s, racine)))
+  if (length(annees) == 0) return(NA_character_)
+  as.character(max(as.integer(annees)))
+}
+
 # La valeur d'un indicateur, pour un périmètre et une année donnes,
 # calculee a partir de ses valeurs de base (jamais des valeurs
 # simulees - la comparaison porte sur la situation reelle enregistree).
@@ -779,6 +792,15 @@ tester_analyse <- function() {
     isTRUE(disp_evo$graphe_evolution[disp_evo$id == "indic"]))
   v("aucun indicateur pour une année non renseignee",
     nrow(indicateurs_disponibles_annee(ref_cmp, "1999", tmp)) == 0)
+
+  # Une année créée mais jamais renseignée ne compte pas : seule une
+  # année avec un paramétrage enregistré peut servir de défaut.
+  creer_annee(slug_perimetre("sip", "a"), "2030", tmp)
+  v("dernière année renseignée = 2025 (2030 créée mais vide, ignorée)",
+    identical(derniere_annee_renseignee(ref_cmp, tmp), "2025"))
+  v("référentiel vide -> NA",
+    is.na(derniere_annee_renseignee(nouveau_referentiel(), tmp)))
+  unlink(chemin_perimetre(slug_perimetre("sip", "a"), "2030", tmp), recursive = TRUE)
   
   cat("Courbes pluriannuelles par service (series_comparees)\n")
   slug_a <- slug_perimetre("sip", "a")
