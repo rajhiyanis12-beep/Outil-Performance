@@ -1472,7 +1472,34 @@ server <- function(input, output, session) {
   )
   
   graphs_faits <- reactiveValues(ids = character(0))
-  
+
+  # GÉNÉRATION DES CURSEURS
+  # Le navigateur garde en mémoire la dernière position de chaque widget
+  # et la renvoie au serveur sous le même identifiant. Quand le code
+  # change lui-même les valeurs simulées (ouverture d'une autre année,
+  # retour à la base, modification ou import d'un indicateur), le
+  # serveur recevait donc encore l'ANCIENNE position du curseur, la
+  # prenait pour un geste de l'utilisateur et écrasait la nouvelle
+  # valeur avec : les curseurs d'une année « contaminaient » la suivante.
+  #
+  # Remède : un numéro de génération dans l'identifiant de chaque widget
+  # (num_<génération>_<id>). Chaque fois que le code impose de nouvelles
+  # valeurs, la génération augmente : de nouveaux widgets sont créés
+  # sous de nouveaux noms, et les positions périmées, restées sous les
+  # anciens noms, ne sont plus jamais lues. Aucune course possible entre
+  # le serveur et le navigateur.
+  gen_curseurs <- reactiveVal(0L)
+  id_num <- function(id, gen = gen_curseurs()) paste0("num_", gen, "_", id)
+  id_sld <- function(id, gen = gen_curseurs()) paste0("sld_", gen, "_", id)
+
+  # Seul point d'entrée pour imposer des valeurs simulées depuis le
+  # code. Un geste de l'utilisateur, lui, passe par l'observateur de
+  # synchronisation des curseurs, qui écrit rv$valeurs directement.
+  imposer_valeurs <- function(vals) {
+    rv$valeurs <- vals
+    gen_curseurs(isolate(gen_curseurs()) + 1L)
+  }
+
   # Chargement du parametrage a l'ouverture d'une année. Tout est
   # reinitialise : les graphiques déjà construits appartenaient a
   # l'année précédente, et leurs fonctions de rendu doivent être
@@ -1487,27 +1514,24 @@ server <- function(input, output, session) {
     if (is.null(cfg)) cfg <- list()
     rv$config             <- cfg
     rv$config_enregistree <- cfg
-    rv$valeurs            <- valeurs_de_base(cfg)
+    imposer_valeurs(valeurs_de_base(cfg))
     rv$edit_id            <- NULL
     rv$maj_versions       <- rv$maj_versions + 1
     graphs_faits$ids      <- character(0)
     
-    # Les deux listes "stables" (curseurs partages, lignes de
-    # graphiques) ne se reconstruisent QUE si
-    # leur contenu change reellement - c'est ce qui evite un
-    # clignotement à chaque couleur modifiée. Mais ça veut dire que si
-    # la nouvelle année utilise EXACTEMENT les mêmes codes que
-    # l'ancienne (le cas courant apres "reprendre l'année précédente"),
-    # rien ne se reconstruit : les widgets num_<id>/sld_<id> gardent
-    # alors leur position de l'ANCIENNE année affichee a l'écran.
-    # L'observateur de synchronisation des curseurs lit ensuite cette
-    # position figee, la compare a la nouvelle valeur de base, croit
-    # que l'utilisateur vient de bouger le curseur, et ecrase la
-    # nouvelle base avec l'ancienne valeur - le curseur semble bouger
-    # tout seul, se desynchronise, et une année "contamine" la
-    # suivante. Vider ces trois reactiveVal ICI force leur
-    # reconstruction complète a chaque changement de périmètre ou
-    # d'année, même quand l'ensemble des codes ne change pas.
+    # Les deux listes "stables" (curseurs partagés, lignes de
+    # graphiques) ne se reconstruisent QUE si leur contenu change
+    # réellement - c'est ce qui évite un clignotement à chaque couleur
+    # modifiée. Si la nouvelle année utilise exactement les mêmes codes
+    # que l'ancienne, rien ne se reconstruirait : les vider ici force la
+    # reconstruction des graphiques (graphs_faits vient d'être remis à
+    # zéro, leurs fonctions de rendu doivent être réassignées).
+    #
+    # Attention : ce vidage NE SUFFISAIT PAS à protéger les curseurs.
+    # Le navigateur continuait d'envoyer l'ancienne position sous le
+    # même identifiant, et l'observateur de synchronisation la prenait
+    # pour un geste de l'utilisateur. C'est imposer_valeurs(), plus
+    # haut, qui règle ce problème en changeant de génération.
     curseurs_a_afficher_stable(character(0))
     signature_indicateurs(character(0))
   }
@@ -1944,7 +1968,7 @@ server <- function(input, output, session) {
   # Fonction ordinaire et non un output : elle est appelee depuis le
   # renderUI qui construit toute la page, donc pas de sortie dynamique
   # supplementaire a maintenir.
-  bloc_curseur <- function(id) {
+  bloc_curseur <- function(id, gen) {
     ind <- Find(function(i) identical(i$id, id), indicateurs())
     if (is.null(ind)) return(NULL)
     
@@ -1961,14 +1985,10 @@ server <- function(input, output, session) {
     b <- borne_curseur(ref)
     val <- min(max(val, 0), b)
     
-    # Le pas choisi a la main dans le formulaire l'emporte s'il existe ;
-    # sinon un calcul automatique adapte a l'ordre de grandeur -
-    # environ 200 crans sur toute la course, arrondi a deux chiffres.
-    pas_manuel <- suppressWarnings(as.numeric(ind$curseur_pas))
-    pas <- if (is.finite(pas_manuel) && pas_manuel > 0) pas_manuel
-    else signif(b / 200, 2)
-    if (!is.finite(pas) || pas <= 0) pas <- 0.01
-    
+    # Même calcul que dans l'observateur de synchronisation : voir
+    # pas_curseur() (Moteur_V4.R).
+    pas <- pas_curseur(ind$curseur_pas, b)
+
     # Absent des versions enregistrees avant l'ajout de ce réglage : la
     # glissiere reste affichee par defaut (is.null couvre ce cas).
     avec_glissiere <- is.null(ind$curseur_slider) || isTRUE(ind$curseur_slider)
@@ -1977,14 +1997,14 @@ server <- function(input, output, session) {
       div(style = "font-size:12.5px;font-weight:600;", ind$nom,
           if (identical(ind$type, "calcule"))
             span(class = "force", " (valeur forcée)")),
-      numericInput(paste0("num_", id), NULL,
+      numericInput(id_num(id, gen), NULL,
                    value = val, min = 0, max = b, step = pas, width = "150px"),
-      # Sans widget "sld_<id>" côté client, input$sld_<id> renvoie
-      # simplement NULL : l'observateur de synchronisation des curseurs
-      # (plus bas) le sait déjà et se rabat sur la cellule de saisie
-      # sans qu'il faille y toucher.
+      # Sans glissière côté client, son input renvoie simplement NULL :
+      # l'observateur de synchronisation des curseurs (plus bas) le sait
+      # déjà et se rabat sur la cellule de saisie sans qu'il faille y
+      # toucher.
       if (avec_glissiere)
-        sliderInput(paste0("sld_", id), NULL,
+        sliderInput(id_sld(id, gen), NULL,
                     min = 0, max = b, value = val, step = pas,
                     ticks = FALSE, width = "100%"),
       div(class = "base", "base : ", fmt(ref))
@@ -2062,6 +2082,9 @@ server <- function(input, output, session) {
   # isolate().
   output$zone_curseurs_auto <- renderUI({
     cur <- curseurs_a_afficher()
+    # Dépendance voulue : une nouvelle génération (valeurs imposées par
+    # le code) reconstruit les widgets sous leurs nouveaux noms.
+    gen <- gen_curseurs()
     if (length(cur) == 0) return(NULL)
     div(class = "carte",
         h4("Curseurs"),
@@ -2070,7 +2093,7 @@ server <- function(input, output, session) {
             "seuls les indicateurs qui influencent réellement un graphique ",
             "affiché apparaissent ici."),
         tagList(lapply(cur, function(id) {
-          div(class = "ind", bloc_curseur(id))
+          div(class = "ind", bloc_curseur(id, gen))
         })))
   })
   
@@ -2128,27 +2151,37 @@ server <- function(input, output, session) {
     p <- pilotes()
     if (length(p) == 0) return()
     bp <- bases_pilotes()
+    inds <- indicateurs()
+    # Seuls les widgets de la génération COURANTE sont lus : juste après
+    # un changement de génération, ils n'existent pas encore côté
+    # navigateur, input[[...]] vaut NULL et rien n'est écrasé.
+    gen <- gen_curseurs()
     vals <- isolate(rv$valeurs)
     change <- FALSE
-    
+
     for (id in p) {
       ref <- as.numeric(bp[[id]])
       if (is.null(ref) || !is.finite(ref)) ref <- 0
       b <- borne_curseur(ref)
-      
-      n <- input[[paste0("num_", id)]]
-      s <- input[[paste0("sld_", id)]]
+      ind <- Find(function(i) identical(i$id, id), inds)
+      pas <- pas_curseur(if (is.null(ind)) NA else ind$curseur_pas, b)
+
+      n <- input[[id_num(id, gen)]]
+      s <- input[[id_sld(id, gen)]]
       courant <- vals[[id]]
       if (is.null(courant)) next
-      
+
       n_ok <- !is.null(n) && is.finite(n)
-      s_ok <- !is.null(s) && is.finite(s)
-      
-      if (s_ok && abs(s - courant) > 1e-9) {
+
+      # La glissière n'est prise en compte que si elle a bougé d'au moins
+      # un demi-cran : en dessous, ce n'est que son propre arrondi au pas
+      # (voir mouvement_curseur, Moteur_V4.R). La cellule de saisie, elle,
+      # n'arrondit rien : la moindre différence est un vrai geste.
+      if (mouvement_curseur(s, courant, pas)) {
         vals[[id]] <- s
         change <- TRUE
-        updateNumericInput(session, paste0("num_", id), value = s)
-        
+        updateNumericInput(session, id_num(id, gen), value = s)
+
       } else if (n_ok && abs(n - courant) > 1e-9) {
         # Un numericInput n'a aucun garde-fou côté serveur, et attend
         # le POINT comme separateur decimal.
@@ -2156,9 +2189,9 @@ server <- function(input, output, session) {
         vals[[id]] <- nc
         change <- TRUE
         if (abs(nc - n) > 1e-9) {
-          updateNumericInput(session, paste0("num_", id), value = nc)
+          updateNumericInput(session, id_num(id, gen), value = nc)
         }
-        updateSliderInput(session, paste0("sld_", id), value = nc)
+        updateSliderInput(session, id_sld(id, gen), value = nc)
       }
     }
     
@@ -2202,13 +2235,10 @@ server <- function(input, output, session) {
     if (change) rv$config <- inds
   })
   
+  # Plus besoin d'updateSliderInput un par un : la nouvelle génération
+  # reconstruit les curseurs directement à leur valeur de base.
   observeEvent(input$btn_base, {
-    bp <- bases_pilotes()
-    rv$valeurs <- bp
-    for (id in names(bp)) {
-      updateNumericInput(session, paste0("num_", id), value = bp[[id]])
-      updateSliderInput(session,  paste0("sld_", id), value = bp[[id]])
-    }
+    imposer_valeurs(bases_pilotes())
   })
   
   observe({
@@ -2786,7 +2816,7 @@ server <- function(input, output, session) {
       vals[[id]] <- ancienne_valeur
     }
     
-    rv$valeurs <- vals
+    imposer_valeurs(vals)
     rv$config  <- inds        # cette ligne redessine toute l'interface
     rv$edit_id <- NULL
     removeModal()
@@ -2993,7 +3023,7 @@ server <- function(input, output, session) {
       nouv <- Find(function(i) identical(i$id, id), res$indicateurs)
       if (!is.null(nouv)) vals[[id]] <- nouv$valeur
     }
-    rv$valeurs <- vals
+    imposer_valeurs(vals)
     rv$config  <- res$indicateurs
     
     rv_import$lignes  <- NULL
@@ -3189,7 +3219,7 @@ server <- function(input, output, session) {
     if (is.null(input$confirmer_annulation) ||
         input$confirmer_annulation < 1) return()
     rv$config  <- rv$config_enregistree
-    rv$valeurs <- valeurs_de_base(rv$config_enregistree)
+    imposer_valeurs(valeurs_de_base(rv$config_enregistree))
     removeModal()
   })
   

@@ -254,6 +254,36 @@ borne_curseur <- function(valeur, facteur = 2) {
   abs(x) * facteur
 }
 
+# Pas du curseur d'un indicateur : le pas choisi à la main dans le
+# formulaire s'il existe, sinon environ 200 crans sur toute la course,
+# arrondi à deux chiffres significatifs. Une seule fonction, utilisée à
+# la fois pour CONSTRUIRE la glissière et pour INTERPRÉTER ce qu'elle
+# renvoie : si les deux calculs divergeaient, la tolérance de
+# mouvement_curseur() ne correspondrait plus à la glissière affichée.
+pas_curseur <- function(pas_manuel, borne) {
+  p <- suppressWarnings(as.numeric(pas_manuel))
+  pas <- if (length(p) == 1 && is.finite(p) && p > 0) p else signif(borne / 200, 2)
+  if (length(pas) != 1 || !is.finite(pas) || pas <= 0) pas <- 0.01
+  pas
+}
+
+# Une glissière ne peut afficher qu'un multiple de son pas : à sa
+# création, elle ARRONDIT la valeur qu'on lui donne (127,77 devient
+# 127,8 avec un pas de 0,1) et renvoie cette valeur arrondie au serveur.
+# Sans précaution, le serveur prend cet arrondi pour un geste de
+# l'utilisateur, et la simulation s'écarte de la base sans que personne
+# n'ait rien touché.
+#
+# Un vrai geste déplace la glissière d'au moins un cran entier, alors
+# qu'un arrondi la décale d'au plus un demi-cran : c'est ce qui permet
+# de les distinguer. TRUE seulement si l'écart dépasse un demi-pas.
+mouvement_curseur <- function(nouvelle, courante, pas) {
+  if (length(nouvelle) != 1 || length(courante) != 1 ||
+      !is.finite(nouvelle) || !is.finite(courante)) return(FALSE)
+  tol <- if (length(pas) == 1 && is.finite(pas) && pas > 0) pas / 2 else 0
+  abs(nouvelle - courante) > tol + 1e-9
+}
+
 
 ## ------------------------------------------------------------------ ##
 ##  5. LE MOTEUR                                                       ##
@@ -776,6 +806,22 @@ tester_moteur <- function() {
   verifier("base 4500 -> borne 9000", borne_curseur(4500), 9000)
   verifier("base 0 -> borne 100",     borne_curseur(0),    100)
   verifier("base NA -> borne 100",    borne_curseur(NA),   100)
+
+  cat("Pas et mouvement de curseur\n")
+  verifier("pas automatique : 200 crans, 2 chiffres", pas_curseur(NA, 255.54), 1.3)
+  verifier("pas manuel prioritaire",                  pas_curseur(250, 9000), 250)
+  verifier("pas manuel absent (NULL) -> automatique", pas_curseur(NULL, 100), 0.5)
+  verifier("pas manuel négatif -> automatique",       pas_curseur(-1, 100), 0.5)
+  booleen("arrondi au pas (127,77 -> 127,8) : pas un mouvement",
+          !mouvement_curseur(127.8, 127.77, 0.1))
+  booleen("arrondi d'un demi-pas pile : pas un mouvement",
+          !mouvement_curseur(128.4, 127.75, 1.3))
+  booleen("un cran entier : vrai mouvement",
+          mouvement_curseur(129.1, 127.8, 1.3))
+  booleen("un cran vers le bas : vrai mouvement",
+          mouvement_curseur(126.5, 127.8, 1.3))
+  booleen("valeur absente : jamais un mouvement",
+          !mouvement_curseur(NULL, 10, 1) && !mouvement_curseur(NA, 10, 1))
 
   cat("Couleurs\n")
   booleen("code valide conservé", identical(couleur_valide("#A1B2C3"), "#A1B2C3"))
