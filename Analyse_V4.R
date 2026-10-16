@@ -232,8 +232,14 @@ projeter_tendances_perimetre <- function(slug, ids, racine = DOSSIER_DONNEES,
   do.call(rbind, morceaux)
 }
 
+# annee_debut / annee_fin : même plage facultative que serie_indicateur(),
+# pour que l'écran d'anomalies suive la période choisie pour l'évolution.
+# La première année de la plage n'a pas d'année précédente DANS la plage :
+# elle ne peut donc pas être signalée - on juge la période affichée, pas
+# ce qui se passe en dehors.
 detecter_anomalies_perimetre <- function(slug, ids, racine = DOSSIER_DONNEES,
-                                         seuil_pct = 30) {
+                                         seuil_pct = 30,
+                                         annee_debut = NULL, annee_fin = NULL) {
   vide <- data.frame(id = character(0), nom = character(0),
                      annee = character(0), valeur = numeric(0),
                      variation_pct = numeric(0), anomalie_iqr = logical(0),
@@ -249,7 +255,7 @@ detecter_anomalies_perimetre <- function(slug, ids, racine = DOSSIER_DONNEES,
   }
   
   morceaux <- lapply(ids, function(id) {
-    s <- serie_indicateur(slug, id, racine)
+    s <- serie_indicateur(slug, id, racine, annee_debut, annee_fin)
     a <- detecter_anomalies(s, seuil_pct)
     # Les lignes retenues restent celles du seuil fixe - le seul
     # signal fiable quel que soit le nombre d'années disponibles.
@@ -268,6 +274,16 @@ detecter_anomalies_perimetre <- function(slug, ids, racine = DOSSIER_DONNEES,
   morceaux <- Filter(Negate(is.null), morceaux)
   if (length(morceaux) == 0) return(vide)
   do.call(rbind, morceaux)
+}
+
+
+# Le second signal (anomalie_iqr) en clair, pour l'interface. Trois cas,
+# trois libellés : NA veut dire « pas calculé », jamais « normal » - les
+# confondre ferait croire à une confirmation qui n'a pas eu lieu.
+libelle_confirmation_iqr <- function(x) {
+  x <- as.logical(x)
+  ifelse(is.na(x), "non calculé (moins de 4 années)",
+         ifelse(x, "oui : valeur hors norme", "non : variation forte mais valeur dans la norme"))
 }
 
 
@@ -804,6 +820,21 @@ tester_analyse <- function() {
   v("liste d'ids vide -> tableau vide",
     nrow(projeter_tendances_perimetre(slug, character(0), tmp)) == 0 &&
       nrow(detecter_anomalies_perimetre(slug, character(0), tmp)) == 0)
+
+  cat("Anomalies sur une plage d'annees\n")
+  v("plage 2024-2025 : le saut de 2025 reste signalé",
+    identical(detecter_anomalies_perimetre(slug, c("pec", "recl"), tmp,
+                                           annee_debut = "2024")$annee, "2025"))
+  v("plage 2022-2024 : plus rien à signaler",
+    nrow(detecter_anomalies_perimetre(slug, c("pec", "recl"), tmp,
+                                      annee_fin = "2024")) == 0)
+  v("plage d'une seule année (2025) : rien à comparer, rien de signalé",
+    nrow(detecter_anomalies_perimetre(slug, c("pec", "recl"), tmp,
+                                      annee_debut = "2025", annee_fin = "2025")) == 0)
+  v("libellés du second signal : oui / non / non calculé",
+    identical(substr(libelle_confirmation_iqr(c(TRUE, FALSE, NA)), 1, 3),
+              c("oui", "non", "non")) &&
+      grepl("moins de 4", libelle_confirmation_iqr(NA)))
   
   cat("Comparaison entre perimetres\n")
   ref_cmp <- nouveau_referentiel()

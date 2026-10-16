@@ -988,7 +988,24 @@ server <- function(input, output, session) {
                     paste0(" Les indicateurs affichés ici se choisissent en cochant ",
                            "la case « Évolution » dans le tableau de l'onglet ",
                            "Indicateurs et calculs d'une année."))),
-          uiOutput("zone_evolution")
+          uiOutput("zone_evolution"),
+          # Construit ici, une seule fois avec l'écran, et non dans un
+          # renderUI : le seuil saisi ne se réinitialise donc pas à chaque
+          # recalcul du tableau.
+          div(class = "carte",
+              h4("Variations inhabituelles"),
+              div(class = "aide",
+                  "Tous les indicateurs du service, cochés « Évolution » ou non : ",
+                  "une variation d'une année sur l'autre qui dépasse le seuil ",
+                  "ci-dessous est signalée, sur la période choisie plus haut. ",
+                  "La dernière colonne apporte un second avis : la valeur est-elle ",
+                  "aussi hors norme par rapport à toute la série ? Une tendance ",
+                  "régulière franchit le seuil chaque année sans être hors norme ; ",
+                  "ce second avis n'est calculé qu'à partir de 4 années. Sur la ",
+                  "courbe d'évolution, les points signalés sont entourés de rouge."),
+              fluidRow(column(3, numericInput("ano_seuil", "Seuil de variation (%)",
+                                              value = 30, min = 1, max = 1000, step = 5))),
+              DT::DTOutput("tbl_anomalies"))
         )
     )
   }
@@ -2033,7 +2050,27 @@ server <- function(input, output, session) {
     
     # Une année absente de l'historique interrompt la courbe, comme
     # partout ailleurs (completer_annees, Analyse_V4.R).
-    plotly_courbes(completer_annees(d, c("id", "nom")), "nom", couleurs, proj)
+    p <- plotly_courbes(completer_annees(d, c("id", "nom")), "nom", couleurs, proj)
+
+    # Les variations inhabituelles des indicateurs affichés, entourées de
+    # rouge : la même source que le tableau « Variations inhabituelles »
+    # en dessous, donc jamais de désaccord entre les deux.
+    a <- donnees_anomalies()
+    if (!is.null(a) && nrow(a) > 0) {
+      a <- a[a$id %in% ids_presents, , drop = FALSE]
+      if (nrow(a) > 0) {
+        p <- plotly::add_trace(
+          p, x = a$annee, y = a$valeur, type = "scatter", mode = "markers",
+          name = "Variation inhabituelle", showlegend = TRUE,
+          text = paste0(a$nom, "<br>", a$annee, " : variation inhabituelle de ",
+                        ifelse(a$variation_pct > 0, "+", ""),
+                        vapply(a$variation_pct, fmt, character(1), dec = 1), " %"),
+          hoverinfo = "text",
+          marker = list(symbol = "circle-open", size = 18, color = "#C0392B",
+                        line = list(width = 2.5)))
+      }
+    }
+    p
   })
   
   outputOptions(output, "graph_evolution", suspendWhenHidden = FALSE)
@@ -2108,6 +2145,72 @@ server <- function(input, output, session) {
                               columnDefs = list(list(className = "dt-right",
                                                      targets = 3:6))))
   })
+
+  ## ---- Variations inhabituelles (détection d'anomalies) ----------- ##
+  #
+  # Tout le calcul vit dans Analyse_V4.R (detecter_anomalies_perimetre,
+  # testé en console) : l'interface choisit les indicateurs, la période
+  # et le seuil, puis met en forme.
+
+  # Le seuil saisi, ramené à 30 % s'il est vide ou absurde : un champ
+  # numérique vidé renvoie NA, et un seuil nul signalerait tout.
+  ano_seuil <- reactive({
+    s <- suppressWarnings(as.numeric(input$ano_seuil))
+    if (length(s) != 1 || !is.finite(s) || s <= 0) 30 else s
+  })
+
+  # Même période que l'évolution (champs De / À), quand ils existent :
+  # ils n'apparaissent que si au moins un indicateur est coché
+  # « Évolution » - sans eux, toute la période est examinée.
+  periode_evolution <- reactive({
+    db <- input$evo_debut
+    df <- input$evo_fin
+    list(debut = if (!is.null(db) && nzchar(db)) db else NULL,
+         fin   = if (!is.null(df) && nzchar(df)) df else NULL)
+  })
+
+  donnees_anomalies <- reactive({
+    req(nav$slug)
+    rv$maj_versions
+    dispo <- indicateurs_disponibles(nav$slug)
+    if (nrow(dispo) == 0) return(NULL)
+    p <- periode_evolution()
+    a <- detecter_anomalies_perimetre(nav$slug, dispo$id, seuil_pct = ano_seuil(),
+                                      annee_debut = p$debut, annee_fin = p$fin)
+    if (nrow(a) == 0) return(a)
+    # Les plus fortes variations d'abord : c'est par elles qu'on commence.
+    a[order(-abs(a$variation_pct)), , drop = FALSE]
+  })
+
+  output$tbl_anomalies <- DT::renderDT({
+    a <- donnees_anomalies()
+    entetes <- c("Indicateur", "Année", "Valeur", "Variation sur un an",
+                 "Hors norme sur toute la série ?")
+    if (is.null(a) || nrow(a) == 0) {
+      vide <- data.frame(matrix(character(0), ncol = 5), stringsAsFactors = FALSE)
+      names(vide) <- entetes
+      return(DT::datatable(vide, rownames = FALSE, selection = "none",
+                           options = list(dom = "t", paging = FALSE,
+                                          language = list(emptyTable = paste0(
+                                            "Aucune variation au-delà de ", fmt(ano_seuil(), 0),
+                                            " % sur la période.")))))
+    }
+    df <- data.frame(
+      a$nom, a$annee, vapply(a$valeur, fmt, character(1)),
+      paste0(ifelse(a$variation_pct > 0, "+", ""),
+             vapply(a$variation_pct, fmt, character(1), dec = 1), " %"),
+      libelle_confirmation_iqr(a$anomalie_iqr),
+      stringsAsFactors = FALSE)
+    names(df) <- entetes
+    # Pas de vert/rouge ici, contrairement au tableau d'évolution : une
+    # forte HAUSSE des réclamations n'a rien d'une bonne nouvelle. Le
+    # sens d'une variation dépend de l'indicateur, pas de son signe.
+    DT::datatable(df, rownames = FALSE, selection = "none",
+                  options = list(dom = "t", paging = FALSE, ordering = FALSE,
+                                 columnDefs = list(list(className = "dt-right",
+                                                        targets = 2:3))))
+  })
+
   ## ---- 3 et 4. Simulation : une ligne par graphique -------------- ##
   
   # Fabrique le bloc cellule + curseur d'un indicateur pilotable.
