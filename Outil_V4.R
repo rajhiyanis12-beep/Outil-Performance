@@ -197,7 +197,7 @@ server <- function(input, output, session) {
       u <- session_user$u
       tagList(
         div(class = "barre-utilisateur",
-            span(paste0("Connecte : ", u$nom, " (",
+            span(paste0("Connecté : ", u$nom, " (",
                         if (identical(u$role, "admin")) "administrateur" else "chef de service",
                         ")")),
             div(
@@ -749,8 +749,13 @@ server <- function(input, output, session) {
       else "Aucune famille de métier. Utiliser le bouton ci-dessous."
       return(div(class = "vide-nav", msg))
     }
+    # Pour un chef, le compteur ne doit annoncer que les services qu'il
+    # verra en ouvrant la famille - pas le total, qui promettait « 3
+    # services » pour n'en montrer qu'un.
+    pa_chef <- if (chef) perimetres_autorises(u, nav$ref) else NULL
     tagList(lapply(ref, function(f) {
-      n <- length(f$services)
+      n <- if (chef) length(unique(pa_chef$service_id[pa_chef$famille_id == f$id]))
+           else length(f$services)
       fluidRow(
         column(9, div(class = "tuile",
                       onclick = sprintf(
@@ -795,10 +800,13 @@ server <- function(input, output, session) {
     tagList(
       div(class = "carte",
           h4(textOutput("titre_services", inline = TRUE)),
-          div(class = "aide",
-              "Un service sans sous-métier porte directement les données. ",
-              "Dès qu'il reçoit un sous-métier, il devient un conteneur et ",
-              "ce sont ses sous-métiers qui portent les données."),
+          # Une explication sur la structure de l'arborescence : utile à
+          # qui peut la modifier, du bruit pour un chef de service.
+          if (admin)
+            div(class = "aide",
+                "Un service sans sous-métier porte directement les données. ",
+                "Dès qu'il reçoit un sous-métier, il devient un conteneur et ",
+                "ce sont ses sous-métiers qui portent les données."),
           br(),
           uiOutput("liste_services")),
       if (admin) div(class = "carte",
@@ -969,9 +977,13 @@ server <- function(input, output, session) {
                   "années enregistrées - inutile d'ouvrir une année précise pour ",
                   "la consulter, et elle se met à jour au fur et à mesure que de ",
                   "nouvelles années s'ajoutent. Les courbes reprennent les ",
-                  "VALEURS DE BASE, jamais les valeurs simulées. Les indicateurs ",
-                  "affichés ici se choisissent depuis l'onglet Indicateurs et ",
-                  "calculs d'une année, en modifiant l'indicateur voulu.")),
+                  "VALEURS DE BASE, jamais les valeurs simulées.",
+                  # Seulement pour qui a accès à l'onglet en question : à un
+                  # chef qui ne le voit pas, cette consigne serait inapplicable.
+                  if (onglet_autorise(session_user$u, "indicateurs"))
+                    paste0(" Les indicateurs affichés ici se choisissent en cochant ",
+                           "la case « Évolution » dans le tableau de l'onglet ",
+                           "Indicateurs et calculs d'une année."))),
           uiOutput("zone_evolution")
         )
     )
@@ -1444,10 +1456,26 @@ server <- function(input, output, session) {
     
     tagList(
       uiOutput("bandeau_verrou"),
+      uiOutput("bandeau_modifs"),
       do.call(tabsetPanel, c(list(id = "onglets"), unname(onglets))),
       br()
     )
   }
+
+  # Le même avertissement que dans l'onglet Historique, mais visible au
+  # dessus de TOUS les onglets : cocher une case du tableau ou modifier
+  # un indicateur se fait ailleurs que dans l'Historique, et l'on pouvait
+  # quitter l'année sans jamais voir que rien n'avait été enregistré.
+  # Réservé à qui peut enregistrer (onglet Historique accessible) : un
+  # chef de service qui change une couleur ne peut rien y faire.
+  output$bandeau_modifs <- renderUI({
+    if (!modifiable() || !modifie()) return(NULL)
+    if (!onglet_autorise(session_user$u, "historique")) return(NULL)
+    div(class = "etat-modif", style = "margin-bottom:12px;font-size:13px;",
+        strong("Modifications non enregistrées."),
+        " Onglet Historique, « Enregistrer une version » : sinon elles seront ",
+        "perdues en quittant cette année.")
+  })
   
   output$bandeau_verrou <- renderUI({
     if (modifiable()) return(NULL)
@@ -2147,8 +2175,12 @@ server <- function(input, output, session) {
     ids <- ids[ids %in% ids_existants]
     if (length(ids) == 0) {
       return(div(class = "carte aide",
-                 "Aucun indicateur à afficher ici. Ouvrir l'onglet Indicateurs et ",
-                 "calculs, modifier l'indicateur voulu et cocher \"Simulation\"."))
+                 "Aucun indicateur à afficher ici.",
+                 if (onglet_autorise(session_user$u, "indicateurs"))
+                   paste0(" Ouvrir l'onglet Indicateurs et calculs et cocher la case ",
+                          "« Simulation » de l'indicateur voulu dans le tableau.")
+                 else
+                   " Demander à un administrateur de choisir les indicateurs à simuler."))
     }
     
     inds <- isolate(indicateurs())
@@ -3563,18 +3595,8 @@ server <- function(input, output, session) {
                        column(6, uiOutput("comp_annee_fin"))
                      )))
           ),
-          fluidRow(
-            column(5, uiOutput("comp_direction_rapide")),
-            column(2, div(style = "padding-top:24px;",
-                          actionButton("comp_ajouter_direction", "Ajouter",
-                                       class = "btn-default btn-sm")))
-          ),
-          fluidRow(
-            column(5, uiOutput("comp_famille_rapide")),
-            column(2, div(style = "padding-top:24px;",
-                          actionButton("comp_ajouter_famille", "Ajouter",
-                                       class = "btn-default btn-sm")))
-          ),
+          uiOutput("comp_direction_rapide_ui"),
+          uiOutput("comp_famille_rapide_ui"),
           uiOutput("comp_choix_services")),
       uiOutput("comp_resultats")
     )
@@ -3605,6 +3627,12 @@ server <- function(input, output, session) {
                  "la case \"Évolution\" de l'indicateur voulu dans le tableau."))
     }
     lib <- paste0(d$nom, " (", d$nb_perimetres, " service(s))")
+    # La comparaison se fait par CODE : deux services qui ont donné le
+    # même libellé à deux codes différents produisent deux lignes au même
+    # nom. On affiche alors le code, seul moyen de savoir laquelle est
+    # laquelle.
+    doublon <- tolower(trimws(d$nom)) %in% tolower(trimws(d$nom[duplicated(tolower(trimws(d$nom)))]))
+    lib[doublon] <- paste0(lib[doublon], " - code : ", d$id[doublon])
     sel_actuel <- isolate(input$comp_indicateur)
     sel <- if (!is.null(sel_actuel) && any(sel_actuel %in% d$id))
       sel_actuel[sel_actuel %in% d$id] else d$id[1]
@@ -3655,18 +3683,35 @@ server <- function(input, output, session) {
          by = "slug", all.x = TRUE)
   })
 
-  output$comp_direction_rapide <- renderUI({
-    if (length(nav$directions) == 0) return(NULL)
-    selectInput("comp_direction_rapide", "Ajouter toute une direction d'un coup",
-               choices = stats::setNames(vapply(nav$directions, function(d) d$id, character(1)),
-                                        vapply(nav$directions, function(d) d$nom, character(1))))
+  # Chaque liste et son bouton « Ajouter » sont construits ENSEMBLE : un
+  # bouton seul, sans la liste dont il dépend, restait affiché sans rien
+  # à ajouter. Les sorties portent le suffixe _ui pour ne pas partager
+  # leur identifiant avec la liste qu'elles contiennent (deux éléments
+  # avec le même id dans une page, c'est un comportement indéfini).
+  ligne_ajout_rapide <- function(liste, id_bouton) {
+    fluidRow(
+      column(5, liste),
+      column(2, div(style = "padding-top:24px;",
+                    actionButton(id_bouton, "Ajouter", class = "btn-default btn-sm"))))
+  }
+
+  output$comp_direction_rapide_ui <- renderUI({
+    d <- comp_services_avec_famille()
+    if (length(nav$directions) == 0 || is.null(d) || nrow(d) == 0) return(NULL)
+    ligne_ajout_rapide(
+      selectInput("comp_direction_rapide", "Ajouter toute une direction d'un coup",
+                  choices = stats::setNames(vapply(nav$directions, function(d) d$id, character(1)),
+                                            vapply(nav$directions, function(d) d$nom, character(1)))),
+      "comp_ajouter_direction")
   })
 
-  output$comp_famille_rapide <- renderUI({
+  output$comp_famille_rapide_ui <- renderUI({
     d <- comp_services_avec_famille()
     if (is.null(d) || nrow(d) == 0) return(NULL)
-    selectInput("comp_famille_rapide", "Ajouter tout un métier d'un coup",
-                choices = unique(d$famille_nom))
+    ligne_ajout_rapide(
+      selectInput("comp_famille_rapide", "Ajouter tout un métier d'un coup",
+                  choices = unique(d$famille_nom)),
+      "comp_ajouter_famille")
   })
 
   # Un panneau par direction, lui-même divisé en un panneau par
@@ -3911,7 +3956,10 @@ server <- function(input, output, session) {
       # année - les deux modes ont des sources et des axes differents.
       d <- donnees_comparaison_courbe()
       if (is.null(d) || nrow(d) == 0) return(plotly::plotly_empty())
-      
+      # Une année manquante chez un service interrompt sa courbe au lieu
+      # d'être enjambée par une droite (completer_annees, Analyse_V4.R).
+      d <- completer_annees(d, c("indicateur", "slug", "libelle"))
+
       d$texte <- paste0(d$libelle, "<br>", d$indicateur, "<br>", d$annee,
                         " : ", sapply(d$valeur, fmt))
       
@@ -4098,7 +4146,7 @@ server <- function(input, output, session) {
       div(class = "carte",
           h4("Périmètres inclus"),
           fluidRow(
-            column(5, uiOutput("direction_direction_rapide")),
+            column(5, uiOutput("direction_direction_rapide_ui")),
             column(2, div(style = "padding-top:24px;",
                           actionButton("direction_ajouter_direction", "Ajouter",
                                        class = "btn-default btn-sm"))),
@@ -4117,7 +4165,7 @@ server <- function(input, output, session) {
     )
   }
 
-  output$direction_direction_rapide <- renderUI({
+  output$direction_direction_rapide_ui <- renderUI({
     if (length(nav$directions) == 0) return(NULL)
     selectInput("direction_direction_rapide", "Ajouter toute une direction d'un coup",
                choices = stats::setNames(vapply(nav$directions, function(d) d$id, character(1)),
@@ -4357,6 +4405,7 @@ server <- function(input, output, session) {
     if (identical(input$direction_mode, "comparer_direction")) {
       d <- donnees_direction_comparee()
       if (is.null(d) || nrow(d) == 0 || all(is.na(d$valeur))) return(plotly::plotly_empty())
+      d <- completer_annees(d, "groupe")
 
       # Une couleur distincte par groupe (direction, ou "Sans
       # direction") - la meme construction de palette que Comparer les

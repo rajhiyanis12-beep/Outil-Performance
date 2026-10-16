@@ -410,6 +410,44 @@ series_comparees <- function(slugs, id, racine = DOSSIER_DONNEES,
   do.call(rbind, morceaux)
 }
 
+# Pour le TRACÉ uniquement : ajoute une ligne valeur = NA pour chaque
+# année manquante à l'intérieur d'une série (entre sa première et sa
+# dernière année), groupe par groupe. Sans ces NA, une courbe relie
+# directement 2022 à 2024 quand 2023 manque - une droite trompeuse,
+# alors que serie_indicateur() produit déjà des NA justement pour que
+# le trou se voie. Avec eux, geom_line() interrompt la courbe.
+#
+# Les fonctions de données (series_comparees, agreger_perimetres)
+# continuent de ne renvoyer que de vraies lignes : c'est le graphique,
+# et lui seul, qui a besoin de connaître les trous.
+#   d       un data.frame avec au moins les colonnes annee et valeur
+#   groupe  les colonnes qui identifient une série (ex. c("slug"))
+completer_annees <- function(d, groupe) {
+  if (is.null(d) || nrow(d) == 0) return(d)
+  cle <- do.call(paste, c(d[groupe], sep = "\u0001"))
+  ajouts <- lapply(unique(cle), function(k) {
+    s <- d[cle == k, , drop = FALSE]
+    a <- as.integer(s$annee)
+    a <- a[!is.na(a)]
+    if (length(a) < 2) return(NULL)
+    manquantes <- setdiff(seq(min(a), max(a)), a)
+    if (length(manquantes) == 0) return(NULL)
+    lignes <- s[rep(1, length(manquantes)), , drop = FALSE]
+    autres <- setdiff(names(d), groupe)
+    lignes[autres] <- NA
+    lignes$annee <- as.character(manquantes)
+    lignes$valeur <- NA_real_
+    lignes
+  })
+  ajouts <- Filter(Negate(is.null), ajouts)
+  if (length(ajouts) == 0) return(d)
+  res <- rbind(d, do.call(rbind, ajouts))
+  res <- res[order(do.call(paste, c(res[groupe], sep = "\u0001")), as.integer(res$annee)), ,
+             drop = FALSE]
+  rownames(res) <- NULL
+  res
+}
+
 # Ajoute a comparer_perimetres() l'ecart a la mediane et le signalement
 # des périmètres hors des "moustaches de Tukey" - la règle standard
 # mediane +/- facteur_iqr x IQR, ici avec le facteur 1.5 habituel.
@@ -843,6 +881,18 @@ tester_analyse <- function() {
   v("s1 a ses 3 années, s2 seulement 2 (le trou n'ajoute pas de ligne NA)",
     sum(sc_trou$slug == s1) == 3 && sum(sc_trou$slug == s2) == 2)
   v("aucune valeur de s2 en 2024", !("2024" %in% sc_trou$annee[sc_trou$slug == s2]))
+
+  cat("Trous pour le tracé (completer_annees)\n")
+  ct <- completer_annees(sc_trou, "slug")
+  v("une ligne NA ajoutée pour s2 en 2024",
+    sum(ct$slug == s2 & ct$annee == "2024") == 1 &&
+      is.na(ct$valeur[ct$slug == s2 & ct$annee == "2024"]))
+  v("s1, complet, reste inchangé", sum(ct$slug == s1) == 3 && !anyNA(ct$valeur[ct$slug == s1]))
+  v("ordre chronologique dans chaque série",
+    identical(ct$annee[ct$slug == s2], c("2023", "2024", "2025")))
+  v("rien à compléter -> tableau identique",
+    identical(nrow(completer_annees(sc_trou[sc_trou$slug == s1, ], "slug")), 3L))
+  v("tableau vide -> tableau vide", nrow(completer_annees(sc_trou[0, ], "slug")) == 0)
   
   eco <- detecter_ecarts_perimetres(ref_cmp, "indic", "2025", tmp)
   v("mediane correcte (102)", abs(eco$mediane_pairs[1] - 102) < 1e-9)
