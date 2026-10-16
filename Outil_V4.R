@@ -188,9 +188,14 @@ server <- function(input, output, session) {
   # identification. Tant que session_user$u est NULL, rien d'autre
   # (fil d'ariane, écrans, tableaux) n'est construit derrière.
   output$corps_application <- renderUI({
-    utilisateurs_version()   # depend du fichier des comptes, pas seulement de la session
-    
     if (is.null(session_user$u)) {
+      # Le fichier des comptes ne compte QUE sur l'écran de connexion
+      # (premier administrateur ou connexion normale). Une fois connecté,
+      # cette dépendance reconstruisait TOUTE l'application à chaque
+      # « Actualiser » : Shiny réaffichait alors le dernier rendu de
+      # chaque panneau sans le recalculer, et les sélections en cours
+      # (services cochés, décochés) revenaient à leur état d'origine.
+      utilisateurs_version()
       if (aucun_utilisateur()) ecran_premier_admin(login_erreur())
       else ecran_connexion(login_erreur())
     } else {
@@ -3720,28 +3725,37 @@ server <- function(input, output, session) {
   # retenus (comparaison_services_possibles). Par défaut tout est
   # coché dans chaque panneau : la comparaison complète reste le point
   # de départ, le filtre sert à resserrer volontairement.
-  # Dernière sélection connue de chaque panneau de famille. Elle sert à
-  # distinguer deux situations où input$comp_perim_<famille> vaut NULL :
+  # Dernière sélection connue de chaque panneau de famille
+  # (<prefixe><id famille>). Elle sert à distinguer deux situations où
+  # l'input du panneau vaut NULL :
   #   - le panneau n'a encore jamais été affiché -> tout cocher (défaut) ;
   #   - l'utilisateur a TOUT décoché -> respecter ce choix.
   # Sans cette mémoire, reconstruire les panneaux (en ajoutant un
   # indicateur, par exemple) recochait toute une famille décochée.
-  comp_memo_selection <- reactiveValues()
-
-  observe({
-    d <- comp_services_avec_famille()
-    if (is.null(d) || nrow(d) == 0) return()
-    for (fid in unique(d$famille_id)) {
-      id_champ <- paste0("comp_perim_", slugifier(fid))
-      val <- input[[id_champ]]
-      if (!is.null(val)) {
-        comp_memo_selection[[id_champ]] <- val
-      } else if (!is.null(isolate(comp_memo_selection[[id_champ]]))) {
-        # NULL APRÈS une sélection connue : c'est un décochage complet.
-        comp_memo_selection[[id_champ]] <- character(0)
+  # Utilisée par Comparer les services ET Vue Direction : un seul endroit
+  # pour cette règle.
+  #   familles : un reactive qui renvoie les id de famille affichées
+  memo_selections_familles <- function(prefixe, familles) {
+    memo <- reactiveValues()
+    observe({
+      for (fid in familles()) {
+        id_champ <- paste0(prefixe, slugifier(fid))
+        val <- input[[id_champ]]
+        if (!is.null(val)) {
+          memo[[id_champ]] <- val
+        } else if (!is.null(isolate(memo[[id_champ]]))) {
+          # NULL APRÈS une sélection connue : c'est un décochage complet.
+          memo[[id_champ]] <- character(0)
+        }
       }
-    }
-  })
+    })
+    memo
+  }
+
+  comp_memo_selection <- memo_selections_familles("comp_perim_", reactive({
+    d <- comp_services_avec_famille()
+    if (is.null(d) || nrow(d) == 0) character(0) else unique(d$famille_id)
+  }))
 
   output$comp_choix_services <- renderUI({
     d <- comp_services_avec_famille()
@@ -4187,6 +4201,14 @@ server <- function(input, output, session) {
   # client - direction_perimetres_selectionnes() les recombine ensuite
   # en une seule liste, la seule chose dont le reste de l'écran a
   # besoin.
+  # Par défaut, tous les périmètres sont cochés, comme dans Comparer les
+  # services : le regroupement complet est le point de départ, et l'on
+  # retire ce qu'on ne veut pas (ou « Tout retirer » pour repartir de
+  # zéro). La mémoire garde un panneau entièrement décoché tel quel.
+  direction_memo_selection <- memo_selections_familles("direction_perim_", reactive({
+    unique(lister_perimetres(nav$ref)$famille_id)
+  }))
+
   output$direction_choix_perimetres <- renderUI({
     perims <- lister_perimetres(nav$ref)
     if (nrow(perims) == 0) {
@@ -4200,9 +4222,8 @@ server <- function(input, output, session) {
             sous <- perims[perims$famille_id == fid, , drop = FALSE]
             if (nrow(sous) == 0) return(NULL)
             id_champ <- paste0("direction_perim_", slugifier(fid))
-            sel <- isolate(input[[id_champ]])
-            if (is.null(sel)) sel <- character(0)
-            sel <- sel[sel %in% sous$slug]
+            sel <- isolate(direction_memo_selection[[id_champ]])
+            if (is.null(sel)) sel <- sous$slug else sel <- sel[sel %in% sous$slug]
             div(class = "panneau-metier",
                 h5(sous$famille_nom[1]),
                 checkboxGroupInput(id_champ, NULL,
@@ -4316,6 +4337,17 @@ server <- function(input, output, session) {
       return(tagList(div(class = "carte", mode_ui),
                      div(class = "carte aide",
                          "Aucun indicateur enregistré chez les périmètres concernés.")))
+    }
+    # Même règle que Comparer les services : seuls les indicateurs dont
+    # la case « Évolution » est cochée (chez au moins un service) sont
+    # proposés - c'est ce réglage qui dit ce qui se suit dans le temps.
+    noms <- noms[noms$graphe_evolution, , drop = FALSE]
+    if (nrow(noms) == 0) {
+      return(tagList(div(class = "carte", mode_ui),
+                     div(class = "carte aide",
+                         "Aucun indicateur coché « Évolution » chez les périmètres ",
+                         "concernés. Ouvrir une année, onglet Indicateurs et calculs, ",
+                         "et cocher la case « Évolution » de l'indicateur voulu.")))
     }
     lib <- paste0(noms$nom, " (", noms$nb_perimetres, "/", length(slugs), " périmètres)")
     choix_noms <- stats::setNames(noms$nom, lib)

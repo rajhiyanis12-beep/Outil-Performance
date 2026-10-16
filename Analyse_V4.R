@@ -544,26 +544,35 @@ detecter_ecarts_perimetres <- function(ref, id, annee, racine = DOSSIER_DONNEES,
 # Les noms d'indicateurs rencontres chez AU MOINS UN des périmètres
 # donnes, toutes années confondues - pour peupler une liste de choix
 # sans obliger a deviner un nom a l'avance.
+# graphe_evolution : vrai dès qu'AU MOINS UN périmètre a coché la case
+# « Évolution » pour un indicateur de ce nom - la même règle que
+# indicateurs_disponibles_annee(), pour que Vue Direction et Comparer
+# les services proposent les mêmes indicateurs.
 noms_disponibles_perimetres <- function(slugs, racine = DOSSIER_DONNEES) {
   vide <- data.frame(nom = character(0), nb_perimetres = integer(0),
-                     stringsAsFactors = FALSE)
+                     graphe_evolution = logical(0), stringsAsFactors = FALSE)
   slugs <- as.character(unlist(slugs))
   slugs <- slugs[!is.na(slugs) & nzchar(slugs)]
   if (length(slugs) == 0) return(vide)
-  
+
   vus <- list()
   for (slug in slugs) {
     d <- indicateurs_disponibles(slug, racine)
     if (nrow(d) == 0) next
     for (nom in unique(d$nom)) {
       cle <- tolower(trimws(nom))
-      if (is.null(vus[[cle]])) vus[[cle]] <- list(nom = nom, n = 1L)
-      else vus[[cle]]$n <- vus[[cle]]$n + 1L
+      evo <- any(d$graphe_evolution[d$nom == nom])
+      if (is.null(vus[[cle]])) vus[[cle]] <- list(nom = nom, n = 1L, evo = evo)
+      else {
+        vus[[cle]]$n <- vus[[cle]]$n + 1L
+        vus[[cle]]$evo <- vus[[cle]]$evo || evo
+      }
     }
   }
   if (length(vus) == 0) return(vide)
   data.frame(nom = vapply(vus, function(x) x$nom, character(1)),
              nb_perimetres = vapply(vus, function(x) x$n, integer(1)),
+             graphe_evolution = vapply(vus, function(x) isTRUE(x$evo), logical(1)),
              stringsAsFactors = FALSE, row.names = NULL)
 }
 
@@ -980,6 +989,16 @@ tester_analyse <- function() {
   v("le nom 'Montant', commun malgre des codes differents, est repere",
     "Montant" %in% noms_dir$nom)
   v("present chez les 3 services", noms_dir$nb_perimetres[noms_dir$nom == "Montant"] == 3)
+  v("graphe_evolution faux quand aucun service ne l'a cochée",
+    isFALSE(noms_dir$graphe_evolution[noms_dir$nom == "Montant"]))
+  creer_annee(slug_r, "2025", tmp)
+  enregistrer_annee(slug_r, "2025",
+                    list(mesure("m", "Montant", 160, graphe_evolution = TRUE)),
+                    "évolution cochée", "moi", tmp)
+  v("graphe_evolution vrai dès qu'un seul service l'a cochée",
+    isTRUE(noms_disponibles_perimetres(slugs_dir, tmp)$graphe_evolution[
+      noms_disponibles_perimetres(slugs_dir, tmp)$nom == "Montant"]))
+  unlink(chemin_perimetre(slug_r, "2025", tmp), recursive = TRUE)
   
   agr_somme <- agreger_perimetres(slugs_dir, "Montant", tmp, methode = "somme")
   v("2 années dans la consolidation", nrow(agr_somme) == 2)
