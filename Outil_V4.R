@@ -345,20 +345,53 @@ server <- function(input, output, session) {
   
   aller <- function(ecran) nav$ecran <- ecran
   
-  # Sauvegarde du referentiel a chaque modification. Contrairement au
-  # parametrage des indicateurs, l'arborescence n'a pas d'historique :
-  # c'est une structure, pas une donnee de gestion.
-  maj_ref <- function(nouveau) {
-    nav$ref <- nouveau
-    try(enregistrer_referentiel(nouveau), silent = TRUE)
+  # L'auteur de toute écriture sur disque : l'identifiant de la personne
+  # CONNECTÉE à l'outil. Les modules prennent par défaut
+  # Sys.getenv("USERNAME"), c'est-à-dire le compte Windows qui fait
+  # tourner le serveur Shiny : dès que des collègues se connectent au
+  # poste qui sert de serveur, toutes leurs modifications seraient
+  # signées du même nom, et l'historique ne dirait plus qui a fait quoi.
+  # D'où un auteur passé explicitement à chaque appel.
+  auteur_courant <- function() {
+    u <- isolate(session_user$u)
+    if (is.null(u) || !nzchar(u$id)) "inconnu" else u$id
   }
 
-  # Meme principe pour les directions : une structure, pas une donnee
-  # de gestion, donc pas de libelle de version a demander a chaque
-  # modification.
+  # Exécute une écriture sur disque et dit si elle a réussi. En cas
+  # d'échec (disque plein, droits, dossier partagé indisponible...), le
+  # message est affiché au lieu d'être avalé : un enregistrement raté
+  # qui passe inaperçu, c'est une modification que l'utilisateur croit
+  # sauvée et qui disparaîtra à la prochaine ouverture.
+  ecrire <- function(expr) {
+    r <- try(expr, silent = TRUE)
+    if (inherits(r, "try-error")) {
+      showNotification(paste("Échec de l'enregistrement :",
+                             conditionMessage(attr(r, "condition"))),
+                       type = "error", duration = 10)
+      return(FALSE)
+    }
+    TRUE
+  }
+
+  # Sauvegarde du référentiel à chaque modification. On écrit D'ABORD
+  # sur le disque, et on ne met l'écran à jour qu'en cas de succès :
+  # dans l'ordre inverse, un échec laisserait l'écran montrer une
+  # arborescence qui n'existe nulle part ailleurs.
+  maj_ref <- function(nouveau) {
+    if (!ecrire(enregistrer_referentiel(nouveau, auteur = auteur_courant()))) {
+      return(FALSE)
+    }
+    nav$ref <- nouveau
+    TRUE
+  }
+
+  # Même principe pour les directions.
   maj_directions <- function(nouveau) {
+    if (!ecrire(enregistrer_directions(nouveau, auteur = auteur_courant()))) {
+      return(FALSE)
+    }
     nav$directions <- nouveau
-    try(enregistrer_directions(nouveau), silent = TRUE)
+    TRUE
   }
   
   
@@ -1019,8 +1052,9 @@ server <- function(input, output, session) {
                        type = "error", duration = 8)
       return(FALSE)
     }
-    maj_fn(r)
-    TRUE
+    # FALSE si l'écriture sur disque a échoué : le formulaire reste alors
+    # ouvert, plutôt que de se fermer comme si tout s'était bien passé.
+    isTRUE(maj_fn(r))
   }
   
   # Ce que le formulaire est en train de creer ou de modifier.
@@ -1250,7 +1284,7 @@ server <- function(input, output, session) {
       if (!is.null(src) && nzchar(src)) {
         # Reprendre le parametrage de l'année précédente : sans cela,
         # il faudrait resaisir tous les indicateurs chaque janvier.
-        reprendre_annee(nav$slug, src, an)
+        reprendre_annee(nav$slug, src, an, auteur = auteur_courant())
       } else {
         if (!creer_annee(nav$slug, an)) {
           stop("Cette année existe déjà.", call. = FALSE)
@@ -1269,13 +1303,13 @@ server <- function(input, output, session) {
   
   observeEvent(input$verrouiller, {
     req(nav$slug)
-    try(verrouiller_annee(nav$slug, input$verrouiller), silent = TRUE)
+    ecrire(verrouiller_annee(nav$slug, input$verrouiller, auteur = auteur_courant()))
     nav$maj_annees <- nav$maj_annees + 1
   })
-  
+
   observeEvent(input$deverrouiller, {
     req(nav$slug)
-    try(deverrouiller_annee(nav$slug, input$deverrouiller), silent = TRUE)
+    ecrire(deverrouiller_annee(nav$slug, input$deverrouiller))
     nav$maj_annees <- nav$maj_annees + 1
   })
   
@@ -3132,7 +3166,8 @@ server <- function(input, output, session) {
     }
     # enregistrer_annee refuse de lui-même si l'année est verrouillee :
     # le contrôle vit dans le module, pas seulement dans l'interface.
-    res <- try(enregistrer_annee(nav$slug, nav$annee, rv$config, lib),
+    res <- try(enregistrer_annee(nav$slug, nav$annee, rv$config, lib,
+                                 auteur = auteur_courant()),
                silent = TRUE)
     if (inherits(res, "try-error")) {
       showNotification(conditionMessage(attr(res, "condition")),
@@ -3187,13 +3222,15 @@ server <- function(input, output, session) {
     # et une restauration faite par erreur reste elle-même annulable.
     # Sur une année verrouillee, on charge sans enregistrer.
     if (modifiable()) {
-      try(enregistrer_annee(nav$slug, nav$annee, cible,
-                            paste0("restauration de la version du ", l$date[s[1]])),
-          silent = TRUE)
-      rv$config_enregistree <- cible
+      ok <- ecrire(enregistrer_annee(nav$slug, nav$annee, cible,
+                                     paste0("restauration de la version du ", l$date[s[1]]),
+                                     auteur = auteur_courant()))
+      # Échec : la version restaurée s'affiche quand même, mais reste
+      # marquée « non enregistrée », ce qui est la stricte vérité.
+      if (ok) rv$config_enregistree <- cible
     }
-    
-    rv$valeurs      <- valeurs_de_base(cible)
+
+    imposer_valeurs(valeurs_de_base(cible))
     rv$config       <- cible
     rv$maj_versions <- rv$maj_versions + 1
     removeModal()
