@@ -1,9 +1,9 @@
 # =====================================================================
-#  Referentiel_SIP.R  --  l'arborescence métier, et rien d'autre
+#  Referentiel_V4.R  --  l'arborescence métier, et rien d'autre
 # ---------------------------------------------------------------------
 #  AUCUNE ligne de Shiny dans ce fichier : tout se teste dans la console.
 #
-#  Chargement   :  source("Referentiel_SIP.R")
+#  Chargement   :  source("Referentiel_V4.R")
 #  Verification :  tester_referentiel()
 #
 #  L'ARBORESCENCE

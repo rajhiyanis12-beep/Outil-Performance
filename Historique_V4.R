@@ -1,9 +1,9 @@
 # =====================================================================
-#  Historique_SIP_V2.R  --  sauvegarde explicite et versionnee
+#  Historique_V4.R  --  sauvegarde explicite et versionnee
 # ---------------------------------------------------------------------
 #  Même règle que le moteur : AUCUNE ligne de Shiny ici.
 #
-#  Chargement   :  source("Historique_SIP_V2.R")
+#  Chargement   :  source("Historique_V4.R")
 #  Verification :  tester_historique()
 #
 #  Principe retenu : chaque enregistrement crée un NOUVEAU fichier
@@ -32,12 +32,15 @@ DOSSIER_VERSIONS <- "versions"
 #   libellé  ce que l'utilisateur a tape pour decrire son changement
 #   auteur   par defaut, l'identifiant Windows de la session
 #
-# Le nom de fichier porte l'horodatage a la seconde : deux
-# enregistrements ne peuvent pas se marcher dessus, et le tri
-# alphabetique des fichiers est aussi le tri chronologique. C'est pour
-# ca que ce format est compact (AAAAMMJJ-HHMMSS) alors que le champ
-# "date" a l'interieur du fichier est lisible. Deux formats, deux
-# usages : la machine trie, l'humain lit.
+# Le nom de fichier porte l'horodatage à la milliseconde, comme pour le
+# référentiel, les utilisateurs et les directions. À la seconde près,
+# deux enregistrements rapprochés tombaient sur le même nom de fichier
+# et le second écrasait le premier sans prévenir, ce qui contredisait
+# la règle « on n'écrase jamais ». Le tri alphabétique des fichiers
+# reste aussi le tri chronologique : c'est pour ça que ce format est
+# compact (AAAAMMJJ-HHMMSS.mmm) alors que le champ "date" à l'intérieur
+# du fichier est lisible. Deux formats, deux usages : la machine trie,
+# l'humain lit.
 enregistrer_version <- function(config, libelle = "",
                                 auteur = Sys.getenv("USERNAME"),
                                 dossier = DOSSIER_VERSIONS) {
@@ -46,8 +49,17 @@ enregistrer_version <- function(config, libelle = "",
   }
   if (!dir.exists(dossier)) dir.create(dossier, recursive = TRUE)
 
-  horodatage <- format(Sys.time(), "%Y%m%d-%H%M%S")
+  horodatage <- format(Sys.time(), "%Y%m%d-%H%M%OS3")
   chemin <- file.path(dossier, paste0("config-", horodatage, ".json"))
+  # Filet de sécurité si deux enregistrements tombent dans la même
+  # milliseconde : on suffixe plutôt que d'écraser. "_" et non "-" parce
+  # que "_" se trie APRÈS "." : la version suffixée reste bien classée
+  # comme la plus récente.
+  k <- 1L
+  while (file.exists(chemin)) {
+    k <- k + 1L
+    chemin <- file.path(dossier, paste0("config-", horodatage, "_", k, ".json"))
+  }
 
   contenu <- list(
     horodatage  = horodatage,
@@ -263,7 +275,7 @@ comparer_configs <- function(avant, apres) {
 ## ------------------------------------------------------------------ ##
 
 # Ecrit dans un dossier temporaire, jamais dans tes vraies versions.
-# Necessite que Moteur_SIP_V2.R soit charge (pour couleur_valide).
+# Necessite que Moteur_V4.R soit charge (pour couleur_valide).
 tester_historique <- function() {
   tmp <- file.path(tempdir(), paste0("versions-test-", as.integer(Sys.time())))
   ok <- 0
@@ -337,7 +349,7 @@ tester_historique <- function() {
                        list(genre = "constante", valeur = 2.5)),
          operations = "mul")
   )
-  Sys.sleep(1)
+  Sys.sleep(0.01)   # l'horodatage descend à la milliseconde
   f1 <- enregistrer_version(cfg1, "une seule operation", "moi", dossier = tmp)
   r1 <- charger_version(f1)
   v("2 indicateurs relus",     length(r1) == 2)
@@ -345,8 +357,16 @@ tester_historique <- function() {
 
   cat("Listing\n")
   l <- lister_versions(tmp)
-  v("2 versions listees",         nrow(l) == 2)
+  # 5 enregistrements plus haut (f, f2, f3, f4, f1), dont 4 dans la même
+  # seconde : avec l'ancien horodatage à la seconde, ils s'écrasaient et
+  # ce test n'en voyait que 2. Il en faut bien 5 : rien n'est jamais écrasé.
+  v("5 versions listees, aucune écrasée", nrow(l) == 5)
   v("la plus recente en premier", l$libelle[1] == "une seule operation")
+  f_a <- enregistrer_version(cfg1, "rafale 1", "moi", dossier = tmp)
+  f_b <- enregistrer_version(cfg1, "rafale 2", "moi", dossier = tmp)
+  v("deux enregistrements immédiats -> deux fichiers distincts",
+    !identical(f_a, f_b) && file.exists(f_a) && file.exists(f_b))
+  unlink(c(f_a, f_b))
 
   cat("Conversion de l'ancien format\n")
   ancien <- list(id = "z", nom = "Ancien ratio", type = "calcule",
@@ -363,7 +383,7 @@ tester_historique <- function() {
     is.null(charger_version("nexiste-pas.json")))
   mauvais <- file.path(tmp, "config-99999999-999999.json")
   writeLines("ceci n'est pas du json", mauvais)
-  v("json casse ignore par le listing", nrow(lister_versions(tmp)) == 2)
+  v("json casse ignore par le listing", nrow(lister_versions(tmp)) == 5)
   v("json casse -> NULL au chargement", is.null(charger_version(mauvais)))
   v("indicateur sans id rejete",
     is.null(normaliser_indicateur(list(nom = "X", type = "saisie"))))

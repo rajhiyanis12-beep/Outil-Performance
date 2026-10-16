@@ -1,14 +1,14 @@
 # =====================================================================
-#  Analyse_SIP.R  --  projection de tendance et detection d'anomalie
+#  Analyse_V4.R  --  projection de tendance et detection d'anomalie
 # ---------------------------------------------------------------------
 #  AUCUNE ligne de Shiny dans ce fichier.
 #
-#  Chargement (après Annees_SIP.R, dont ce module réutilise les séries) :
-#      source("Moteur_SIP_V2.R")
-#      source("Historique_SIP_V2.R")
-#      source("Referentiel_SIP.R")
-#      source("Annees_SIP.R")
-#      source("Analyse_SIP.R")
+#  Chargement (après Annees_V4.R, dont ce module réutilise les séries) :
+#      source("Moteur_V4.R")
+#      source("Historique_V4.R")
+#      source("Referentiel_V4.R")
+#      source("Annees_V4.R")
+#      source("Analyse_V4.R")
 #  Verification :  tester_analyse()
 #
 #  POURQUOI CES DEUX METHODES, ET PAS AUTRE CHOSE
@@ -17,7 +17,7 @@
 #  de points - un par année enregistree. Et surtout, tout cet outil
 #  repose sur la même règle : une formule doit rester lisible et
 #  verifiable, jamais une boite noire - c'est déjà pour ca qu'aucune
-#  formule n'est jamais evaluee comme du texte libre (voir Import_SIP.R).
+#  formule n'est jamais evaluee comme du texte libre (voir Import_V4.R).
 #  Un modele de deep learning serait l'inverse exact de ce principe,
 #  dans un outil de contrôle ou l'explicabilite compte plus que la
 #  precision.
@@ -49,7 +49,7 @@
 ## ------------------------------------------------------------------ ##
 
 # serie : un data.frame année / valeur, exactement la forme que renvoie
-# serie_indicateur() (Annees_SIP.R) - aucune conversion a faire entre
+# serie_indicateur() (Annees_V4.R) - aucune conversion a faire entre
 # les deux modules.
 #
 # Renvoie une liste avec $ok = FALSE et un message si la projection
@@ -196,7 +196,7 @@ detecter_anomalies <- function(serie, seuil_pct = 30, facteur_iqr = 1.5) {
 ##  3. APPLICATION A PLUSIEURS INDICATEURS D'UN PERIMETRE              ##
 ## ------------------------------------------------------------------ ##
 #
-#  Ces deux fonctions font le lien avec Annees_SIP.R : elles recuperent
+#  Ces deux fonctions font le lien avec Annees_V4.R : elles recuperent
 #  la serie de chaque indicateur via serie_indicateur(), puis lui
 #  appliquent l'une des deux methodes ci-dessus. Aucune duplication de
 #  logique - le calcul reste dans projeter_tendance()/detecter_anomalies().
@@ -292,7 +292,7 @@ detecter_anomalies_perimetre <- function(slug, ids, racine = DOSSIER_DONNEES,
 
 # L'ensemble des codes d'indicateurs rencontres chez AU MOINS UN
 # périmètre, pour une année donnee - le pendant, a travers les
-# PERIMETRES, de indicateurs_disponibles() (Annees_SIP.R), qui fait la
+# PERIMETRES, de indicateurs_disponibles() (Annees_V4.R), qui fait la
 # même chose a travers les ANNEES d'un seul périmètre. Sert a peupler
 # la liste de choix de l'écran de comparaison, sans obliger l'admin a
 # déjà savoir quel code chercher.
@@ -488,7 +488,7 @@ detecter_ecarts_perimetres <- function(ref, id, annee, racine = DOSSIER_DONNEES,
 #  n'ont aucune raison d'avoir choisi le même code technique pour "la
 #  même" mesure, alors qu'ils lui donnent souvent un nom reconnaissable.
 #  C'est le même choix, et la même raison, que l'appariement par
-#  libellé déjà utilise a l'import (Import_SIP.R).
+#  libellé déjà utilise a l'import (Import_V4.R).
 
 # Les noms d'indicateurs rencontres chez AU MOINS UN des périmètres
 # donnes, toutes années confondues - pour peupler une liste de choix
@@ -713,7 +713,7 @@ tester_analyse <- function() {
   v("moins de 2 points -> tableau vide",
     nrow(detecter_anomalies(data.frame(annee = "2025", valeur = 10))) == 0)
   
-  cat("Application a un perimetre (integration avec Annees_SIP.R)\n")
+  cat("Application a un perimetre (integration avec Annees_V4.R)\n")
   slug <- slug_perimetre("sip", "test-analyse")
   for (a in c("2022","2023","2024","2025")) creer_annee(slug, a, tmp)
   

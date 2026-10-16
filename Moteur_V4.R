@@ -1,9 +1,9 @@
 # =====================================================================
-#  Moteur_SIP_V2.R  --  le calcul, et rien d'autre
+#  Moteur_V4.R  --  le calcul, et rien d'autre
 # ---------------------------------------------------------------------
 #  AUCUNE ligne de Shiny dans ce fichier : tout se teste dans la console.
 #
-#  Chargement   :  source("Moteur_SIP_V2.R")
+#  Chargement   :  source("Moteur_V4.R")
 #  Verification :  tester_moteur()
 #
 #  Un indicateur calcule est une CHAINE DE TERMES relies par des

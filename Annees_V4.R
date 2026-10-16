@@ -1,13 +1,13 @@
 # =====================================================================
-#  Annees_SIP.R  --  le parametrage d'un périmètre, année par année
+#  Annees_V4.R  --  le parametrage d'un périmètre, année par année
 # ---------------------------------------------------------------------
 #  AUCUNE ligne de Shiny dans ce fichier.
 #
 #  Chargement (dans cet ordre, les trois autres modules sont requis) :
-#      source("Moteur_SIP_V2.R")
-#      source("Historique_SIP_V2.R")
-#      source("Referentiel_SIP.R")
-#      source("Annees_SIP.R")
+#      source("Moteur_V4.R")
+#      source("Historique_V4.R")
+#      source("Referentiel_V4.R")
+#      source("Annees_V4.R")
 #  Verification :  tester_annees()
 #
 #  CE QUE FAIT CE MODULE
@@ -346,7 +346,7 @@ tester_annees <- function() {
   v("libellé mis a jour en 2025",   identical(c25[[1]]$nom, "PEC nettes ICAM"))
 
   cat("Version la plus recente\n")
-  Sys.sleep(1)
+  Sys.sleep(0.01)   # l'horodatage des versions descend à la milliseconde
   cfg_2025b <- cfg_2025
   cfg_2025b[[1]]$valeur <- 1600
   enregistrer_annee(slug, "2025", cfg_2025b, "correction", "moi", tmp)

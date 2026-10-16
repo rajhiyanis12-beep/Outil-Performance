@@ -1,16 +1,16 @@
 # =====================================================================
-#  Import_SIP.R  --  alimenter les indicateurs par copier-coller
+#  Import_V4.R  --  alimenter les indicateurs par copier-coller
 # ---------------------------------------------------------------------
 #  AUCUNE ligne de Shiny dans ce fichier.
 #
 #  Chargement (dans cet ordre, les modules précédents sont requis) :
-#      source("Moteur_SIP_V2.R")   -- fournit mesure(), calcul(),
+#      source("Moteur_V4.R")   -- fournit mesure(), calcul(),
 #                                      terme_indicateur(), terme_constante(),
 #                                      valider_id_indicateur()
-#      source("Historique_SIP_V2.R")
-#      source("Referentiel_SIP.R") -- fournit slugifier(), trouver(), position()
-#      source("Annees_SIP.R")
-#      source("Import_SIP.R")
+#      source("Historique_V4.R")
+#      source("Referentiel_V4.R") -- fournit slugifier(), trouver(), position()
+#      source("Annees_V4.R")
+#      source("Import_V4.R")
 #  Verification :  tester_import()
 #
 #  LE FORMAT, TROIS COLONNES

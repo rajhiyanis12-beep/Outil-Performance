@@ -1,15 +1,16 @@
 # =====================================================================
-#  Utilisateurs_SIP.R  --  qui se connecte, et a quoi il a droit
+#  Utilisateurs_V4.R  --  qui se connecte, et a quoi il a droit
 # ---------------------------------------------------------------------
 #  AUCUNE ligne de Shiny dans ce fichier.
 #
 #  Chargement (apres tous les modules précédents) :
-#      source("Moteur_SIP_V2.R")
-#      source("Historique_SIP_V2.R")
-#      source("Referentiel_SIP.R")
-#      source("Annees_SIP.R")
-#      source("Import_SIP.R")
-#      source("Utilisateurs_SIP.R")
+#      source("Moteur_V4.R")
+#      source("Historique_V4.R")
+#      source("Referentiel_V4.R")
+#      source("Directions_V4.R")
+#      source("Annees_V4.R")
+#      source("Import_V4.R")
+#      source("Utilisateurs_V4.R")
 #  Verification :  tester_utilisateurs()
 #
 #  CE QUE CE MODULE NE FAIT PAS
@@ -80,7 +81,7 @@ valider_role <- function(role) {
 # Les onglets de l'outil, tels que l'interface les nomme en interne.
 # "direction" n'est pas un onglet de l'outil de simulation lui-même :
 # c'est un écran a part, une vue consolidee a travers plusieurs
-# périmètres (voir agreger_perimetres, Analyse_SIP.R) - mais il suit la
+# périmètres (voir agreger_perimetres, Analyse_V4.R) - mais il suit la
 # même règle d'accès que les autres, via ce même champ. Un admin les
 # voit TOUJOURS tous, quoi que contienne son propre champ onglets -
 # jamais de risque qu'un admin se retrouve bloque par une configuration
@@ -105,7 +106,7 @@ onglet_autorise <- function(utilisateur, onglet) {
 }
 
 # L'identifiant de connexion suit la même forme que les codes
-# d'indicateur (valider_id_indicateur, dans Moteur_SIP_V2.R) : une
+# d'indicateur (valider_id_indicateur, dans Moteur_V4.R) : une
 # lettre pour commencer, puis lettres, chiffres ou soulignes. Pas de
 # raison d'avoir deux règles differentes pour deux sortes de codes
 # techniques dans le même outil.
@@ -133,7 +134,7 @@ utilisateur <- function(id, nom, role, mdp, perimetres = character(0),
 ##  3. MODIFICATION DE LA LISTE DES UTILISATEURS                       ##
 ## ------------------------------------------------------------------ ##
 
-# trouver() et position() viennent de Referentiel_SIP.R : elles sont
+# trouver() et position() viennent de Referentiel_V4.R : elles sont
 # generiques sur toute liste d'objets portant un champ $id, pas
 # spécifiques a l'arborescence métier. Les reutiliser ici evite de
 # dupliquer la même recherche une troisieme fois dans l'outil.
@@ -163,7 +164,7 @@ renommer_utilisateur <- function(liste, id, nom) {
 
 # Change l'IDENTIFIANT DE CONNEXION lui-même (la cle du compte) - pas
 # son nom affiche, voir renommer_utilisateur() pour ca. Memes règles de
-# format qu'a la creation (valider_id_indicateur, Moteur_SIP_V2.R), et
+# format qu'a la creation (valider_id_indicateur, Moteur_V4.R), et
 # refus si l'identifiant vise est déjà pris par un AUTRE compte -
 # jamais par celui qu'on renomme lui-même, pour pouvoir "changer" un
 # identifiant en lui-même sans erreur inutile.
@@ -253,7 +254,7 @@ perimetre_autorise <- function(utilisateur, slug) {
   identical(utilisateur$role, "admin") || (slug %in% utilisateur$perimetres)
 }
 
-# Filtre lister_perimetres(ref) (Referentiel_SIP.R) aux seuls périmètres
+# Filtre lister_perimetres(ref) (Referentiel_V4.R) aux seuls périmètres
 # autorises. Un admin voit tout, sans filtrage.
 perimetres_autorises <- function(utilisateur, ref) {
   tous <- lister_perimetres(ref)

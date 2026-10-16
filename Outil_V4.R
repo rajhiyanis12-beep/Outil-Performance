@@ -1,33 +1,33 @@
 # =====================================================================
-#  SIP_V3.R  --  outil de simulation, par périmètre et par année
+#  Outil_V4.R  --  outil de simulation, par périmètre et par année
 # ---------------------------------------------------------------------
-#  Fichiers nécessaires, dans LE MEME DOSSIER :
-#      Moteur_SIP_V2.R       le calcul
-#      Historique_SIP_V2.R   les versions
-#      Referentiel_SIP.R     l'arborescence métier
-#      Annees_SIP.R          le lien périmètre / année / versions
-#      Import_SIP.R          alimentation par collage ou fichier .ods
-#      Utilisateurs_SIP.R    identification, roles, autorisations
+#  Fichiers nécessaires, dans LE MÊME DOSSIER (chargés dans cet ordre) :
+#      Moteur_V4.R         le calcul
+#      Historique_V4.R     les versions
+#      Referentiel_V4.R    l'arborescence métier
+#      Directions_V4.R     les directions (étiquette posée sur des familles)
+#      Annees_V4.R         le lien périmètre / année / versions
+#      Import_V4.R         alimentation par collage ou fichier .ods
+#      Utilisateurs_V4.R   identification, rôles, autorisations
+#      Analyse_V4.R        projection, anomalies, comparaison, agrégation
 #
 #  Paquets :
 #    install.packages(c("shiny","ggplot2","DT","jsonlite","plotly"))
-#    install.packages("readODS")   -- pour le chargement de fichiers .ods
-#    install.packages("colourpicker")   -- pour le selecteur de couleur
-#    install.packages("digest")         -- pour les mots de passe (Utilisateurs_SIP.R)
+#    install.packages("readODS")        -- pour le chargement de fichiers .ods
+#    install.packages("colourpicker")   -- pour le sélecteur de couleur
+#    install.packages("digest")         -- pour les mots de passe (Utilisateurs_V4.R)
 #
 #  Avant de lancer : Session > Set Working Directory > To Source File
 #  Location. Le dossier "donnees" sera créé à côté de ce fichier.
 #
-#  Verification en console apres toute modification d'un module :
-#      source("Moteur_SIP_V2.R") ; source("Historique_SIP_V2.R")
-#      source("Referentiel_SIP.R") ; source("Annees_SIP.R")
-#      tester_moteur() ; tester_historique()
-#      tester_referentiel() ; tester_annees()
+#  Vérification en console après toute modification d'un module : voir
+#  la séquence complète des tester_*() dans README.md, §6.
 #
-#  LA NAVIGATION, EN QUATRE ECRANS
-#      Familles  ->  Services  ->  Sous-métiers  ->  Années  ->  Outil
-#  Un service sans sous-métier mene directement aux années : c'est lui
-#  la feuille de l'arbre. Le fil d'Ariane en haut permet de remonter.
+#  LA NAVIGATION
+#      Directions -> Familles -> Services -> Sous-métiers -> Années -> Outil
+#  Un service sans sous-métier mène directement aux années : c'est lui
+#  la feuille de l'arbre. Un chef de service saute l'écran des
+#  directions. Le fil d'Ariane en haut permet de remonter.
 #
 #  L'ANNEE EN COURS peut être verrouillee. Une année verrouillee reste
 #  entièrement consultable, mais tous les boutons de modification
@@ -336,7 +336,7 @@ server <- function(input, output, session) {
   # Peut-on modifier quoi que ce soit ? Pas seulement une question de
   # verrou : un chef de service ne modifie jamais une année qui n'est
   # pas la plus recente de son périmètre, même non verrouillee (voir
-  # annee_modifiable_par, dans Utilisateurs_SIP.R). Un admin, lui, n'est
+  # annee_modifiable_par, dans Utilisateurs_V4.R). Un admin, lui, n'est
   # arrete que par le verrou.
   modifiable <- reactive({
     if (is.null(nav$slug) || is.null(nav$annee)) return(FALSE)
@@ -1360,7 +1360,7 @@ server <- function(input, output, session) {
   # soit ouverte pour être consultee).
   #
   # QUI VOIT QUOI n'est pas fige sur le role : chaque compte porte son
-  # propre champ "onglets" (Utilisateurs_SIP.R), modifiable librement
+  # propre champ "onglets" (Utilisateurs_V4.R), modifiable librement
   # depuis l'écran Utilisateurs. Un admin voit toujours tout, quoi que
   # contienne ce champ pour lui - onglet_autorise() le garantit. Un
   # chef de service ne voit que ceux presents dans sa liste.
@@ -1821,7 +1821,7 @@ server <- function(input, output, session) {
     
     # Estimation de l'année suivante, calculee automatiquement a partir
     # de la dernière année affichee : droite de tendance (projeter_tendance,
-    # Analyse_SIP.R) prolongee d'un an, tracee en pointille depuis le
+    # Analyse_V4.R) prolongee d'un an, tracee en pointille depuis le
     # dernier point reel. Rien n'est enregistre : c'est une lecture de
     # tendance, recalculee a chaque affichage. Un indicateur avec moins
     # de 2 années n'a pas de tendance possible et n'est pas prolonge.
@@ -3455,7 +3455,7 @@ server <- function(input, output, session) {
   #
   #  Un même indicateur, une même année, compare a travers TOUS les
   #  périmètres qui le renseignent - voir detecter_ecarts_perimetres()
-  #  dans Analyse_SIP.R pour la methode et pourquoi la mediane/IQR sont
+  #  dans Analyse_V4.R pour la methode et pourquoi la mediane/IQR sont
   #  preferees a une moyenne/ecart-type classique.
   #
   #  Reserve a l'admin : cet écran regarde les donnees de plusieurs
