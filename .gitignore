@@ -1,0 +1,8 @@
+# Données réelles : jamais dans git
+donnees/
+
+# Fichiers de session R / RStudio
+.Rhistory
+.RData
+.Rproj.user/
+.Ruserdata
