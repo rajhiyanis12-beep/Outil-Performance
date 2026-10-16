@@ -33,18 +33,35 @@
 ##  1. LE PARAMETRAGE D'UNE ANNEE                                      ##
 ## ------------------------------------------------------------------ ##
 
-# La version la plus recente enregistree pour un périmètre et une
+# La version la plus récente enregistrée pour un périmètre et une
 # année, ou NULL s'il n'y en a aucune.
 #
-# lister_versions() trie déjà par horodatage decroissant, la première
-# ligne est donc la plus recente. On ne s'en remet pas a l'ordre du
-# système de fichiers, qui varie d'une machine a l'autre.
+# PERFORMANCE : cette fonction est appelée partout et en cascade (une
+# fois par année, par indicateur, par service...). Elle passait par
+# lister_versions(), qui OUVRE ET PARSE TOUS les fichiers JSON du
+# dossier pour construire le tableau de l'onglet Historique - avec 30
+# versions par année, chaque appel lisait 30 fichiers pour n'en garder
+# qu'un.
+#
+# Or le nom de fichier suffit à trouver le plus récent : l'horodatage
+# compact (AAAAMMJJ-HHMMSS.mmm) se trie alphabétiquement dans l'ordre
+# chronologique - c'est exactement pour ça qu'il a été choisi (voir
+# enregistrer_version, Historique_V4.R). On trie donc les NOMS, et on ne
+# parse que le premier. S'il est illisible (fichier tronqué, édité à la
+# main), on recule au suivant : même résultat que lister_versions(),
+# qui ignorait déjà les fichiers cassés. On ne s'en remet pas à l'ordre
+# du système de fichiers, qui varie d'une machine à l'autre.
 config_annee <- function(slug, annee, racine = DOSSIER_DONNEES) {
   d <- chemin_versions(slug, annee, racine)
   if (!dir.exists(d)) return(NULL)
-  l <- lister_versions(d)
-  if (nrow(l) == 0) return(NULL)
-  charger_version(l$fichier[1])
+  fichiers <- list.files(d, pattern = "^config-.*\\.json$", full.names = TRUE)
+  if (length(fichiers) == 0) return(NULL)
+  fichiers <- fichiers[order(basename(fichiers), decreasing = TRUE)]
+  for (f in fichiers) {
+    cfg <- charger_version(f)
+    if (!is.null(cfg)) return(cfg)
+  }
+  NULL
 }
 
 # Enregistre une version pour un périmètre et une année.
@@ -354,6 +371,26 @@ tester_annees <- function() {
     identical(config_annee(slug, "2025", tmp)[[1]]$valeur, 1600))
   v("2 versions dans le dossier",
     nrow(lister_versions(chemin_versions(slug, "2025", tmp))) == 2)
+
+  # config_annee() ne lit plus que le fichier le plus récent : vérifier
+  # qu'elle recule bien au précédent s'il est illisible, et qu'une
+  # version suffixée (deux enregistrements dans la même milliseconde)
+  # est bien vue comme la plus récente.
+  d25 <- chemin_versions(slug, "2025", tmp)
+  casse <- file.path(d25, "config-99991231-235959.999.json")
+  writeLines("{ tronqué", casse)
+  v("dernier fichier illisible -> la version précédente est relue",
+    identical(config_annee(slug, "2025", tmp)[[1]]$valeur, 1600))
+  unlink(casse)
+  base_nom <- sub("\\.json$", "", basename(sort(list.files(d25))[2]))
+  cfg_suffixe <- cfg_2025b
+  cfg_suffixe[[1]]$valeur <- 1700
+  jsonlite::write_json(list(indicateurs = cfg_suffixe),
+                       file.path(d25, paste0(base_nom, "_2.json")),
+                       auto_unbox = TRUE, digits = NA)
+  v("version suffixée _2 vue comme la plus récente",
+    identical(config_annee(slug, "2025", tmp)[[1]]$valeur, 1700))
+  unlink(file.path(d25, paste0(base_nom, "_2.json")))
 
   cat("Verrouillage\n")
   verrouiller_annee(slug, "2023", "moi", tmp)
