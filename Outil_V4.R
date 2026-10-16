@@ -205,7 +205,7 @@ server <- function(input, output, session) {
                         if (identical(u$role, "admin")) "administrateur" else "chef de service",
                         ")")),
             div(
-              actionLink("fil_accueil", icon("home"), title = "Accueil"),
+              actionLink("barre_accueil", icon("home"), title = "Accueil"),
               if (identical(u$role, "admin"))
                 tagList(actionLink("lien_utilisateurs", "Gestion des utilisateurs"),
                         actionLink("lien_comparaison", "Comparer les services")),
@@ -486,12 +486,21 @@ server <- function(input, output, session) {
     if (!is.null(u) && identical(u$role, "admin")) aller("directions")
     else aller("familles")
   })
-  observeEvent(input$fil_accueil, {
+  # Deux liens mènent à l'accueil : l'icône de la barre du haut
+  # (barre_accueil) et le premier élément du fil d'Ariane (fil_accueil).
+  # Ils partageaient autrefois le même identifiant, donc deux éléments
+  # avec le même id dans la page. Deux identifiants, deux observateurs,
+  # une seule fonction - et surtout pas un observeEvent(list(...)) : une
+  # liste n'est jamais NULL, et la reconstruction fréquente du fil
+  # d'Ariane (son lien repart à 0) renverrait à l'accueil sans clic.
+  aller_accueil <- function() {
     nav$direction_id <- NULL
     nav$famille_id <- NULL; nav$service_id <- NULL; nav$sous_id <- NULL
     nav$slug <- NULL; nav$annee <- NULL
     aller("accueil")
-  })
+  }
+  observeEvent(input$fil_accueil, aller_accueil())
+  observeEvent(input$barre_accueil, aller_accueil())
   observeEvent(input$fil_directions, {
     nav$direction_id <- NULL
     nav$famille_id <- NULL; nav$service_id <- NULL; nav$sous_id <- NULL
