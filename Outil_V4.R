@@ -12,7 +12,7 @@
 #      Analyse_V4.R        projection, anomalies, comparaison, agrégation
 #
 #  Paquets :
-#    install.packages(c("shiny","ggplot2","DT","jsonlite","plotly"))
+#    install.packages(c("shiny","DT","jsonlite","plotly"))
 #    install.packages("readODS")        -- pour le chargement de fichiers .ods
 #    install.packages("colourpicker")   -- pour le sélecteur de couleur
 #    install.packages("digest")         -- pour les mots de passe (Utilisateurs_V4.R)
@@ -38,7 +38,6 @@
 # =====================================================================
 
 library(shiny)
-library(ggplot2)
 library(plotly)
 library(DT)
 library(jsonlite)
@@ -1873,6 +1872,101 @@ server <- function(input, output, session) {
           DT::DTOutput("tbl_evolution")))
   })
   
+  ## ---- Construction des graphiques (plot_ly direct) --------------- ##
+  #
+  # POURQUOI PAS ggplotly() : il construit d'abord un graphique ggplot
+  # complet, puis le TRADUIT en plotly - environ 0,4 s par graphique,
+  # mesuré. L'écran de simulation en affiche plusieurs, et chacun se
+  # recalcule à CHAQUE mouvement de curseur : la traduction coûtait plus
+  # cher que tout le reste de l'outil. plot_ly() construit directement
+  # le graphique final, sans étape intermédiaire.
+  #
+  # Trois fabriques, réutilisées par tous les écrans : un seul endroit
+  # pour l'apparence des courbes, des projections et des barres.
+
+  # Années en abscisse : axe CATÉGORIEL, dans l'ordre chronologique - un
+  # axe numérique afficherait 2 022,5 entre deux années. TOUTES les
+  # années de la plage sont présentes, même sans aucune donnée : sinon
+  # l'axe sauterait directement de 2022 à 2024 et le trou passerait
+  # inaperçu.
+  axe_annees <- function(annees) {
+    a <- as.integer(annees)
+    a <- a[!is.na(a)]
+    plage <- if (length(a) == 0) integer(0) else seq(min(a), max(a))
+    list(title = "", type = "category", categoryorder = "array",
+         categoryarray = as.character(plage), gridcolor = "#ECEFF1")
+  }
+
+  # Une courbe par série (colonne `serie` de d), couleurs nommées par
+  # série. d : annee, valeur, texte (+ la colonne de série). Une valeur
+  # NA interrompt la courbe (connectgaps = FALSE) : c'est ce qui rend
+  # visibles les années manquantes (voir completer_annees).
+  # proj : prolongement estimé, 2 lignes par série (dernier point réel
+  # puis estimation, colonne estime), tracé en pointillé avec un point
+  # creux - ou NULL.
+  plotly_courbes <- function(d, serie, couleurs, proj = NULL, legende = TRUE) {
+    p <- plotly::plot_ly()
+    for (s in names(couleurs)) {
+      ds <- d[as.character(d[[serie]]) == s, , drop = FALSE]
+      if (nrow(ds) == 0) next
+      ds <- ds[order(as.integer(ds$annee)), , drop = FALSE]
+      coul <- couleurs[[s]]
+      p <- plotly::add_trace(p, x = ds$annee, y = ds$valeur, type = "scatter",
+                             mode = "lines+markers", name = s, legendgroup = s,
+                             showlegend = legende, connectgaps = FALSE,
+                             text = ds$texte, hoverinfo = "text",
+                             line = list(color = coul, width = 2.5),
+                             marker = list(color = coul, size = 8))
+      if (!is.null(proj)) {
+        ps <- proj[as.character(proj[[serie]]) == s, , drop = FALSE]
+        if (nrow(ps) == 2) {
+          ps <- ps[order(ps$estime), , drop = FALSE]
+          p <- plotly::add_trace(p, x = ps$annee, y = ps$valeur, type = "scatter",
+                                 mode = "lines", legendgroup = s, showlegend = FALSE,
+                                 hoverinfo = "skip",
+                                 line = list(color = coul, width = 2.5, dash = "dash"))
+          p <- plotly::add_trace(p, x = ps$annee[2], y = ps$valeur[2], type = "scatter",
+                                 mode = "markers", legendgroup = s, showlegend = FALSE,
+                                 text = ps$texte[2], hoverinfo = "text",
+                                 marker = list(symbol = "circle-open", size = 11,
+                                               color = coul, line = list(width = 2.5)))
+        }
+      }
+    }
+    annees <- c(d$annee, if (!is.null(proj)) proj$annee)
+    plotly::layout(p, xaxis = axe_annees(annees),
+                   yaxis = list(title = "", zeroline = FALSE, gridcolor = "#ECEFF1"),
+                   margin = list(l = 10, r = 10, t = 20, b = 20),
+                   hovermode = "closest",
+                   legend = list(orientation = "h", y = -0.12))
+  }
+
+  # Deux barres, base et simulation, pour un indicateur.
+  plotly_barres_simulation <- function(lib, ref, val, coul) {
+    plafond <- 1.2 * max(c(ref, val), na.rm = TRUE)
+    if (!is.finite(plafond) || plafond <= 0) plafond <- 1
+    etats <- c("Base", "Simulation")
+    plotly::plot_ly(x = factor(etats, levels = etats), y = c(ref, val), type = "bar",
+                    marker = list(color = c("#C7D2DB", coul)),
+                    text = paste0(htmltools::htmlEscape(lib), "<br>", etats, " : ",
+                                  vapply(c(ref, val), fmt, character(1))),
+                    hoverinfo = "text", textposition = "none") |>
+      plotly::layout(title = list(text = paste0("<b>", htmltools::htmlEscape(lib), "</b>"),
+                                  x = 0.02, font = list(size = 13)),
+                     xaxis = list(title = ""),
+                     yaxis = list(title = "", range = c(0, plafond), gridcolor = "#ECEFF1"),
+                     bargap = 0.45, showlegend = FALSE,
+                     margin = list(l = 10, r = 10, t = 36, b = 20))
+  }
+
+  # Titre d'un panneau, pour les graphiques empilés par indicateur.
+  titre_panneau <- function(p, titre) {
+    plotly::layout(p, annotations = list(list(
+      text = paste0("<b>", htmltools::htmlEscape(titre), "</b>"),
+      x = 0, y = 1.02, xref = "paper", yref = "paper", xanchor = "left",
+      yanchor = "bottom", showarrow = FALSE)))
+  }
+
   donnees_evolution <- reactive({
     req(nav$slug)
     rv$maj_versions
@@ -1937,24 +2031,9 @@ server <- function(input, output, session) {
         stringsAsFactors = FALSE)
     }))
     
-    p <- ggplot(d, aes(x = annee, y = valeur, group = nom, colour = nom, text = texte)) +
-      geom_line(linewidth = 0.9) +
-      geom_point(size = 2.4)
-    if (!is.null(proj) && nrow(proj) > 0) {
-      p <- p +
-        geom_line(data = proj, linetype = "dashed", linewidth = 0.9) +
-        geom_point(data = proj[proj$estime, ], shape = 21, fill = "white",
-                   size = 2.8, stroke = 1.1)
-    }
-    p <- p +
-      scale_colour_manual(values = couleurs) +
-      labs(x = NULL, y = NULL, colour = NULL) +
-      theme_minimal(base_size = 13) +
-      theme(panel.grid.minor = element_blank(), legend.position = "bottom")
-    
-    plotly::ggplotly(p, tooltip = "text") |>
-      plotly::layout(margin = list(l = 10, r = 10, t = 20, b = 20),
-                     legend = list(orientation = "h", y = -0.2))
+    # Une année absente de l'historique interrompt la courbe, comme
+    # partout ailleurs (completer_annees, Analyse_V4.R).
+    plotly_courbes(completer_annees(d, c("id", "nom")), "nom", couleurs, proj)
   })
   
   outputOptions(output, "graph_evolution", suspendWhenHidden = FALSE)
@@ -2332,34 +2411,12 @@ server <- function(input, output, session) {
           ind <- Find(function(i) identical(i$id, mon_id), indicateurs())
           if (is.null(ind)) return(plotly::plotly_empty())
           
-          val <- as.numeric(resultats()[[mon_id]])
-          ref <- as.numeric(reference()[[mon_id]])
-          lib <- ind$nom
-          coul <- couleur_valide(ind$couleur)
-          
-          d <- data.frame(
-            etat   = factor(c("Base", "Simulation"),
-                            levels = c("Base", "Simulation")),
-            valeur = c(ref, val),
-            stringsAsFactors = FALSE)
-          d$texte <- paste0(lib, "<br>", d$etat, " : ", sapply(d$valeur, fmt))
-          
-          # L'échelle : 1,2 fois la plus haute des deux barres.
-          plafond <- 1.2 * max(c(ref, val), na.rm = TRUE)
-          if (!is.finite(plafond) || plafond <= 0) plafond <- 1
-          
-          p <- ggplot(d, aes(x = etat, y = valeur, fill = etat, text = texte)) +
-            geom_col(width = 0.55) +
-            scale_fill_manual(values = c("Base" = "#C7D2DB",
-                                         "Simulation" = coul)) +
-            scale_y_continuous(limits = c(0, plafond), expand = c(0, 0)) +
-            labs(x = NULL, y = NULL, title = lib) +
-            theme_minimal(base_size = 12) +
-            theme(legend.position = "none",
-                  plot.title = element_text(size = 12, face = "bold"))
-          
-          plotly::ggplotly(p, tooltip = "text") |>
-            plotly::layout(margin = list(l = 10, r = 10, t = 30, b = 20))
+          # Recalculé à chaque mouvement de curseur : c'est ici que
+          # plot_ly() direct fait gagner le plus (voir plus haut).
+          plotly_barres_simulation(ind$nom,
+                                   ref  = as.numeric(reference()[[mon_id]]),
+                                   val  = as.numeric(resultats()[[mon_id]]),
+                                   coul = couleur_valide(ind$couleur))
         })
         
         # Shiny met en veille les sorties qu'il croit masquees, et un
@@ -3979,13 +4036,8 @@ server <- function(input, output, session) {
       
       services <- unique(d$libelle)
       d$libelle <- factor(d$libelle, levels = services)
-      couleurs_serv <- palette_services(length(services))
-      
-      p <- ggplot(d, aes(x = annee, y = valeur, colour = libelle,
-                         group = libelle, text = texte)) +
-        geom_line(linewidth = 0.9) +
-        geom_point(size = 2.8)
-      
+      couleurs_serv <- stats::setNames(palette_services(length(services)), services)
+
       # Même estimation automatique que sur l'onglet Evolution : une
       # droite de tendance par service ET par indicateur, prolongee
       # d'un an depuis la dernière année affichee, en pointille. Un
@@ -4013,31 +4065,22 @@ server <- function(input, output, session) {
             stringsAsFactors = FALSE)
         }))
       }))
-      if (!is.null(proj) && nrow(proj) > 0) {
-        proj$libelle <- factor(proj$libelle, levels = services)
-        p <- p +
-          geom_line(data = proj, linetype = "dashed", linewidth = 0.9) +
-          geom_point(data = proj[proj$estime, ], shape = 21, fill = "white",
-                     size = 3.2, stroke = 1.1)
-      }
-      
-      p <- p +
-        scale_colour_manual(values = stats::setNames(couleurs_serv, services),
-                            name = NULL) +
-        labs(x = NULL, y = NULL) +
-        theme_minimal(base_size = 12)
-      
       # Un panneau par indicateur, chacun avec son propre axe des
-      # valeurs (free_y) : sans ca, un montant en millions et une
-      # efficience proche de 1 partageraient une échelle qui rendrait
-      # la seconde invisible - déjà vérifié sur le mode barres.
-      if (length(unique(d$indicateur)) > 1) {
-        p <- p + facet_wrap(~ indicateur, ncol = 1, scales = "free_y")
-      }
-      
-      plotly::ggplotly(p, tooltip = "text") |>
-        plotly::layout(margin = list(l = 10, r = 10, t = 20, b = 20))
-      
+      # valeurs : sans ça, un montant en millions et une efficience
+      # proche de 1 partageraient une échelle qui rendrait la seconde
+      # invisible. La légende (les services) n'apparaît qu'une fois :
+      # mêmes couleurs dans tous les panneaux.
+      indics <- unique(as.character(d$indicateur))
+      panneaux <- lapply(seq_along(indics), function(k) {
+        di <- d[d$indicateur == indics[k], , drop = FALSE]
+        pi <- if (is.null(proj)) NULL else proj[proj$indicateur == indics[k], , drop = FALSE]
+        g <- plotly_courbes(di, "libelle", couleurs_serv, pi, legende = (k == 1))
+        if (length(indics) > 1) titre_panneau(g, indics[k]) else g
+      })
+      if (length(panneaux) == 1) return(panneaux[[1]])
+      plotly::subplot(panneaux, nrows = length(panneaux), shareX = TRUE,
+                      margin = 0.06)
+
     } else {
       d <- donnees_comparaison()
       if (is.null(d) || nrow(d) == 0) return(plotly::plotly_empty())
@@ -4045,10 +4088,9 @@ server <- function(input, output, session) {
       d$texte <- paste0(d$libelle, "<br>", d$indicateur,
                         "<br>valeur : ", sapply(d$valeur, fmt))
       
-      # Une couleur par indicateur, fixee par palette_indicateurs() et
-      # transportee dans la colonne "couleur" : scale_*_identity dit a
-      # ggplot de prendre ces codes tels quels au lieu d'en generer
-      # d'autres.
+      # Une couleur par indicateur, fixée par palette_indicateurs() et
+      # transportée dans la colonne "couleur", reprise telle quelle par
+      # chaque panneau.
       niveaux <- unique(d$indicateur)
       d$indicateur <- factor(d$indicateur, levels = niveaux)
       couleurs <- d$couleur[match(niveaux, as.character(d$indicateur))]
@@ -4065,39 +4107,34 @@ server <- function(input, output, session) {
       
       plusieurs <- length(niveaux) > 1
       
-      # Barres horizontales obtenues en mappant directement le service
-      # sur y et la valeur sur x, PLUTÔT que par coord_flip() : vérifié
-      # directement, coord_flip() neutralise la liberation de l'axe des
-      # valeurs par les facettes ci-dessous (les panneaux gardent alors
-      # tous la même échelle, ce qui rendait les indicateurs de petit
-      # ordre de grandeur invisibles). position_dodge : une barre par
-      # indicateur côte à côte, jamais empilees - on compare des
-      # indicateurs, on ne les additionne pas.
-      p <- ggplot(d, aes(x = valeur, y = libelle, fill = indicateur, text = texte)) +
-        geom_col(position = position_dodge(width = 0.8), width = 0.75) +
-        scale_fill_manual(values = stats::setNames(couleurs, niveaux), name = NULL) +
-        labs(x = NULL, y = NULL) +
-        theme_minimal(base_size = 12)
-      
-      # UN PANNEAU PAR INDICATEUR, avec son propre axe des valeurs -
-      # même raison que pour la courbe ci-dessus.
-      if (plusieurs) {
-        p <- p + facet_wrap(~ indicateur, ncol = 1, scales = "free_x")
-      }
-      
-      # La ligne de mediane n'a de sens qu'avec UN seul indicateur :
-      # plusieurs indicateurs ont chacun la leur, et une seule ligne
-      # tracee au milieu de series d'ordres de grandeur differents
-      # serait trompeuse. Le detail chiffre reste dans le tableau en
-      # dessous.
-      if (length(niveaux) == 1 && "mediane_pairs" %in% names(d) &&
-          is.finite(d$mediane_pairs[1])) {
-        p <- p + geom_vline(xintercept = d$mediane_pairs[1], linetype = "dashed",
-                            colour = "#4A5F70")
-      }
-      
-      plotly::ggplotly(p, tooltip = "text") |>
-        plotly::layout(margin = list(l = 10, r = 10, t = 20, b = 20))
+      # Barres horizontales (service en ordonnée, valeur en abscisse),
+      # UN PANNEAU PAR INDICATEUR, chacun avec son propre axe des
+      # valeurs - même raison que pour la courbe ci-dessus.
+      panneaux <- lapply(seq_along(niveaux), function(k) {
+        dk <- d[as.character(d$indicateur) == niveaux[k], , drop = FALSE]
+        g <- plotly::plot_ly(dk, x = ~valeur, y = ~libelle, type = "bar",
+                             orientation = "h", name = niveaux[k],
+                             marker = list(color = couleurs[k]),
+                             text = ~texte, hoverinfo = "text", textposition = "none",
+                             showlegend = FALSE) |>
+          plotly::layout(xaxis = list(title = "", gridcolor = "#ECEFF1"),
+                         yaxis = list(title = ""),
+                         margin = list(l = 10, r = 10, t = 20, b = 20))
+        # La ligne de médiane n'a de sens qu'avec UN seul indicateur :
+        # plusieurs indicateurs ont chacun la leur, et une seule ligne
+        # au milieu de séries d'ordres de grandeur différents serait
+        # trompeuse. Le détail chiffré reste dans le tableau en dessous.
+        if (!plusieurs && "mediane_pairs" %in% names(dk) && is.finite(dk$mediane_pairs[1])) {
+          g <- plotly::layout(g, shapes = list(list(
+            type = "line", x0 = dk$mediane_pairs[1], x1 = dk$mediane_pairs[1],
+            y0 = 0, y1 = 1, yref = "paper",
+            line = list(color = "#4A5F70", dash = "dash", width = 1.5))))
+        }
+        if (plusieurs) titre_panneau(g, niveaux[k]) else g
+      })
+      if (length(panneaux) == 1) return(panneaux[[1]])
+      plotly::subplot(panneaux, nrows = length(panneaux), shareX = FALSE,
+                      shareY = FALSE, margin = 0.06)
     }
   })
   
@@ -4449,10 +4486,6 @@ server <- function(input, output, session) {
       d$texte <- paste0(d$groupe, "<br>", d$annee, " : ", sapply(d$valeur, fmt),
                         " (", d$nb_perimetres, " service(s))")
 
-      p <- ggplot(d, aes(x = annee, y = valeur, colour = groupe, group = groupe, text = texte)) +
-        geom_line(linewidth = 0.9) +
-        geom_point(size = 2.4)
-
       # Meme estimation automatique qu'ailleurs, mais UNE droite de
       # tendance par groupe plutot qu'une seule globale.
       proj <- do.call(rbind, lapply(groupes_noms, function(g) {
@@ -4474,22 +4507,7 @@ server <- function(input, output, session) {
           estime = c(FALSE, TRUE),
           stringsAsFactors = FALSE)
       }))
-      if (!is.null(proj) && nrow(proj) > 0) {
-        proj$groupe <- factor(proj$groupe, levels = groupes_noms)
-        p <- p +
-          geom_line(data = proj, linetype = "dashed", linewidth = 0.9) +
-          geom_point(data = proj[proj$estime, ], shape = 21, fill = "white",
-                     size = 2.8, stroke = 1.1)
-      }
-
-      p <- p +
-        scale_colour_manual(values = couleurs, name = NULL) +
-        labs(x = NULL, y = NULL) +
-        theme_minimal(base_size = 13) +
-        theme(panel.grid.minor = element_blank())
-
-      return(plotly::ggplotly(p, tooltip = "text") |>
-        plotly::layout(margin = list(l = 10, r = 10, t = 20, b = 20)))
+      return(plotly_courbes(d, "groupe", couleurs, proj))
     }
 
     # --- Mode "Un seul regroupement" : comportement d'origine ------- #
@@ -4498,16 +4516,14 @@ server <- function(input, output, session) {
     
     d$texte <- paste0(d$annee, " : ", sapply(d$valeur, fmt),
                       " (", d$nb_perimetres, " service(s))")
-    
-    p <- ggplot(d, aes(x = annee, y = valeur, group = 1, text = texte)) +
-      geom_line(colour = "#17548C", linewidth = 0.9) +
-      geom_point(colour = "#17548C", size = 2.4)
+    d$serie <- "Regroupement"
     
     # Même estimation automatique que sur Evolution et Comparer les
     # services : la droite de tendance de l'agregat lui-même, prolongee
     # d'un an depuis la dernière année affichee, en pointille. Il n'y a
     # ici qu'UNE seule serie (l'agregat), pas une par indicateur ou par
     # service : pas de boucle nécessaire.
+    proj <- NULL
     s <- d[is.finite(d$valeur), c("annee", "valeur"), drop = FALSE]
     p1 <- projeter_tendance(s, 1)
     if (isTRUE(p1$ok)) {
@@ -4517,26 +4533,18 @@ server <- function(input, output, session) {
         paste0("<br>fourchette probable : ", fmt(pr$borne_basse), " à ", fmt(pr$borne_haute))
       else ""
       proj <- data.frame(
+        serie = "Regroupement",
         annee = c(derniere$annee, pr$annee),
         valeur = c(derniere$valeur, pr$valeur),
         texte = c(paste0(derniere$annee, " : ", fmt(derniere$valeur)),
                   paste0(pr$annee, " (estimation) : ", fmt(pr$valeur),
                          fourchette, "<br>fiabilité : ", p1$fiabilite)),
+        estime = c(FALSE, TRUE),
         stringsAsFactors = FALSE)
-      p <- p +
-        geom_line(data = proj, aes(group = 1), colour = "#17548C",
-                  linetype = "dashed", linewidth = 0.9) +
-        geom_point(data = proj[2, ], aes(group = 1), shape = 21, fill = "white",
-                   colour = "#17548C", size = 2.8, stroke = 1.1)
     }
     
-    p <- p +
-      labs(x = NULL, y = NULL) +
-      theme_minimal(base_size = 13) +
-      theme(panel.grid.minor = element_blank())
-    
-    plotly::ggplotly(p, tooltip = "text") |>
-      plotly::layout(margin = list(l = 10, r = 10, t = 20, b = 20))
+    # Une seule série : pas de légende.
+    plotly_courbes(d, "serie", c("Regroupement" = "#17548C"), proj, legende = FALSE)
   })
   
   outputOptions(output, "graph_direction", suspendWhenHidden = FALSE)
