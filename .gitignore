@@ -6,3 +6,6 @@ donnees/
 .RData
 .Rproj.user/
 .Ruserdata
+
+# Classeurs réels de l'outil de calcul : jamais dans git
+outil-calcul/data/

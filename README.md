@@ -5,9 +5,9 @@ Ce dépôt réunit deux outils, chacun dans son dossier :
 | Dossier | Outil | État |
 |---|---|---|
 | [`outil-performance/`](outil-performance/) | **Outil de pilotage de la performance** : simulation, évolution pluriannuelle, prévision et comparaison des services (application R Shiny) | opérationnel (V4) |
-| [`outil-calcul/`](outil-calcul/) | **Outil de calcul d'indicateurs** | à venir |
+| [`outil-calcul/`](outil-calcul/) | **Outil de calcul d'indicateurs** : remonte les formules d'un classeur Calc (`.ods`) et produit des fichiers prêts à importer dans l'outil de performance | opérationnel (V2) |
 
-Les deux outils sont indépendants : chacun se lance depuis son propre dossier et garde ses propres données.
+Les deux outils sont indépendants : chacun se lance depuis son propre dossier et garde ses propres données. Le lien entre eux est un fichier `.ods` : l'outil de calcul l'exporte, l'outil de performance l'importe.
 
 ---
 
@@ -47,14 +47,18 @@ L'outil a été développé et testé sous **Windows 11**. Il ne dépend d'aucun
 | `jsonlite` | 2.0.0 | oui | lecture et écriture des fichiers de données |
 | `colourpicker` | 1.3.0 | oui | le choix des couleurs des courbes |
 | `digest` | 0.6.39 | oui | le hachage des mots de passe |
-| `readODS` | 2.3.6 | non | l'import de fichiers `.ods` (LibreOffice Calc) ; sans lui, seul l'import par collage reste possible |
+| `readODS` | 2.3.6 | non pour l'outil de performance, oui pour l'outil de calcul | lecture et écriture des fichiers `.ods` (LibreOffice Calc) ; sans lui, l'outil de performance n'accepte que l'import par collage |
+| `bslib` | 0.12.0 | outil de calcul | la mise en page de l'outil de calcul |
+| `xml2` | 1.6.0 | outil de calcul | la lecture des formules à l'intérieur du `.ods` |
+| `zip` | 3.0.2 | non | l'outil de calcul regroupe plusieurs classeurs dans un `.zip` ; sans lui, il utilise le programme `zip` du poste s'il existe |
 
 `htmltools`, `stats`, `utils` et `grDevices` sont aussi utilisés, mais ils arrivent avec R et `shiny`.
 
 Installation en une fois, dans la console R :
 
 ```r
-install.packages(c("shiny", "plotly", "DT", "jsonlite", "colourpicker", "digest", "readODS"))
+install.packages(c("shiny", "plotly", "DT", "jsonlite", "colourpicker", "digest", "readODS",
+                   "bslib", "xml2", "zip"))
 ```
 
 > **Poste administré :** si le lancement échoue avec un message du type *« Une stratégie de contrôle d'application a bloqué ce fichier »* (souvent sur `httpuv.dll`), c'est Windows (Smart App Control ou une stratégie du service informatique) qui bloque une bibliothèque du paquet. Le code n'y est pour rien : il faut faire autoriser le dossier des paquets R par le service informatique.
@@ -295,18 +299,136 @@ L'interface (`Outil_V4.R`) n'a pas de test automatique : les parcours vérifiés
 
 ## 7. Outil de calcul d'indicateurs
 
-> **À compléter à l'ajout de l'outil.** Les fichiers de l'outil de calcul ne sont pas encore dans le dépôt. Cette section sera remplie en même temps.
+Fichier unique : `outil-calcul/Calcul_V2.R` (application R Shiny, ~1 470 lignes).
 
-Emplacement : `outil-calcul/`, séparé de l'outil de performance.
+### À quoi il sert
 
-Points à documenter à l'ajout :
+Les indicateurs des services sont souvent tenus dans des classeurs LibreOffice Calc, où chaque indicateur calculé est une formule qui dépend d'autres cellules. L'outil :
 
-- **Objet** : quels indicateurs l'outil calcule, pour quels services, à partir de quelles données sources.
-- **Prérequis** : langage, version, paquets supplémentaires (en plus de ceux du §1).
-- **Lancement** : commande ou procédure.
-- **Entrées et sorties** : format des fichiers lus et produits, emplacement des données (à exclure de Git comme `donnees/`).
-- **Lien avec l'outil de performance** : si ses résultats doivent alimenter l'outil de performance, par quel chemin (par exemple un fichier au format attendu par l'import par collage ou `.ods`, voir §3).
-- **Tests** : comment vérifier que les calculs sont justes.
+1. lit un classeur `.ods` **avec ses formules** (pas seulement les valeurs affichées) ;
+2. pour un **indicateur objectif** choisi, remonte toutes les formules dont il dépend et affiche le **déroulé complet du calcul** : données de départ, constantes, étapes dans l'ordre où il faut les calculer ;
+3. **convertit** ce déroulé en tableau d'import pour l'outil de performance, en réécrivant les formules pour un calcul de gauche à droite (voir §3, « Les indicateurs ») ;
+4. peut **générer en lot** un tableau par service et par année.
+
+### Lancement
+
+Prérequis : ceux du §1 (`shiny`, `bslib`, `xml2`, `readODS`, et `zip` conseillé).
+
+**Depuis RStudio :** ouvrir `outil-calcul/Calcul_V2.R`, puis cliquer sur **Run App**.
+
+**Depuis la console R**, à la racine du dépôt :
+
+```r
+shiny::runApp("outil-calcul/Calcul_V2.R")
+```
+
+Les fichiers déposés peuvent peser jusqu'à 50 Mo.
+
+### Les données d'entrée
+
+Deux sources, au choix dans le panneau de gauche :
+
+- **Fichier isolé** : un classeur `.ods` déposé avec le bouton « Parcourir… ».
+- **Dossier data** : un dossier `data/` **à côté de `Calcul_V2.R`** (donc `outil-calcul/data/`), avec **un classeur par métier** :
+
+  ```
+  outil-calcul/data/
+  ├── SIP.ods        un classeur par métier (le nom du fichier = le métier)
+  ├── SIE.ods
+  └── SGC/
+      └── SGC.ods    les sous-dossiers sont aussi explorés
+  ```
+
+  Le dossier est relu automatiquement toutes les 3 secondes : un fichier ajouté ou modifié apparaît sans relancer l'application. Le champ « Dossier data » affiche le chemin réellement exploré, ce qui aide si le dossier n'est pas trouvé. Les fichiers de verrouillage de LibreOffice (`~…`) sont ignorés.
+
+**Organisation attendue d'un classeur :**
+
+- **une feuille par année** (le nom de la feuille est l'année proposée) ;
+- **une ligne d'en-tête** avec les noms des indicateurs (proposée automatiquement : la première ligne remplie, modifiable) ;
+- **une ligne par service** ;
+- à gauche, des **colonnes d'identification** (département, direction, service…), puis les colonnes d'indicateurs.
+
+La **première colonne d'indicateurs** est détectée pour chaque année : c'est la colonne qui suit la dernière colonne majoritairement textuelle. Elle peut aussi être imposée à la main (« Première colonne d'indicateurs »). Les colonnes d'identification et l'indicateur objectif sont retrouvés **par leur nom** d'une année à l'autre, pas par leur position : une colonne qui se déplace ne casse rien.
+
+> `outil-calcul/data/` est exclu de Git (`.gitignore`), comme `donnees/` : les classeurs réels ne doivent pas être publiés.
+
+### Utilisation pas à pas
+
+1. Choisir la **source**, le **métier** et cocher une ou plusieurs **années**. La première année cochée sert de référence pour l'affichage.
+2. Choisir les **colonnes identifiant le service** (par exemple « Service »), puis un ou plusieurs **services**. Le premier service choisi est celui affiché dans les onglets d'analyse.
+3. Choisir l'**indicateur objectif**.
+4. Lire le résultat dans les onglets, puis exporter.
+
+### Les onglets
+
+| Onglet | Contenu |
+|---|---|
+| **Déroulé des calculs** | les données de départ, les constantes (nombres écrits dans les formules), puis les étapes de calcul dans l'ordre, chacune avec sa formule en codes et en noms, et son résultat. Bouton « Exporter le déroulé (CSV) ». |
+| **Arbre** | l'arbre des dépendances, de l'objectif jusqu'aux données saisies. Signale les **références circulaires** et les calculs « détaillés plus haut ». |
+| **Codes des indicateurs** | la table de correspondance : chaque colonne d'indicateur reçoit un code automatique `a`, `b`, …, `z`, `aa`, `ab`…, puis les constantes à la suite |
+| **Tableaux générés** | le résultat de « Générer les tableaux d'import » : un tableau par service et par année, la liste de ce qui n'a pas pu être généré, et le téléchargement (un classeur par année, une feuille par service ; un `.zip` si plusieurs années) |
+| **Export vers Espace Performance** | le tableau d'import pour le service et l'objectif affichés, avec ses options, un contrôle de cohérence et le téléchargement `.ods` |
+
+### Ce que comprend l'outil dans les formules Calc
+
+- Références de cellules (`C2`, `$B$2`), vers une autre feuille (`Parametres.B1`), et plages.
+- Opérations `+`, `−`, `×`, `÷`, parenthèses, signe moins, pourcentage (`%`).
+- `SOMME()` / `SUM()`, dépliée en additions (plages de 50 cellules au plus).
+- Une petite plage (50 cellules au plus) est détaillée cellule par cellule dans le déroulé ; une plus grande reste un seul bloc.
+
+Toute autre fonction (`SI`, `MOYENNE`, `ARRONDI`…), la puissance (`^`) ou une plage hors d'une `SOMME` ne peut pas être convertie : la ligne est alors exportée avec sa **valeur figée** (le résultat affiché dans Calc), et la colonne « Remarque » donne la raison et la formule d'origine.
+
+### La conversion vers l'outil de performance
+
+L'outil de performance calcule **de gauche à droite, sans priorité** ; Calc respecte les priorités. Chaque formule est donc réécrite. Quand l'élément de droite d'une opération est lui-même un calcul, il devient un **indicateur intermédiaire** :
+
+```
+Calc :              i = g * p + h * q
+Outil de perf. :    j = h x q            (étape intermédiaire)
+                    i = g x p + j
+```
+
+Format produit (3 colonnes, celui de l'import `.ods` de l'outil de performance) :
+
+| Libellé | Code | Valeur ou Calcul |
+|---|---|---|
+| Traités | a | 1250 |
+| Heures | b | 310 |
+| Traités par heure | c | a / b |
+
+Corrections automatiques, signalées dans la colonne « Remarque » de l'aperçu :
+
+- une valeur absente est remplacée par `0` ;
+- une formule réduite à un seul terme devient `terme + 0` (l'import exige une alternance terme / opérateur) ;
+- deux libellés identiques sont rendus uniques (l'import rapproche les lignes par libellé).
+
+**Options de l'export :**
+
+| Option | Effet |
+|---|---|
+| Préfixe des codes | ajoute des lettres devant chaque code (`sc` → `sca`, `scb`…), pour éviter les collisions avec des codes existants |
+| Exporter les nombres des formules comme constantes | chaque nombre écrit dans une formule devient un indicateur à part ; sinon il reste écrit dans le calcul |
+| Réattribuer les codes dans l'ordre du calcul | renumérote `a`, `b`, `c`… dans l'ordre des lignes |
+| Réduire au minimum d'indicateurs | fusionne les formules identiques, supprime les simples recopies et les lignes devenues inutiles ; les retraits sont listés dans « Indicateurs retirés ». Les valeurs saisies ne sont jamais fusionnées. |
+| Retirer les indicateurs qui valent zéro | retire les termes nuls des additions et soustractions (jamais d'une multiplication ou d'une division) |
+| Ordre des lignes | « Ordre de calcul » (recommandé : chaque code est défini avant d'être utilisé) ou « Par code » |
+| Lignes à exporter | cocher ou décocher des lignes à la main |
+
+La colonne **Contrôle** vérifie chaque ligne : code manquant, code défini plus bas, formule incomplète ou contenu vide. Un bandeau vert confirme que tous les calculs sont complets.
+
+### Importer le résultat dans l'outil de performance
+
+Dans l'outil de performance : ouvrir le périmètre et l'année, onglet **Indicateurs et calculs**, import d'un fichier `.ods`, choisir la feuille (une par service dans un classeur généré en lot), vérifier l'aperçu, puis appliquer (voir §3, « Import de données »).
+
+### Tests
+
+L'outil de calcul n'a pas encore de fonction d'auto-test. Vérification minimale après une modification :
+
+```r
+parse("outil-calcul/Calcul_V2.R", encoding = "UTF-8")   # doit passer sans erreur
+```
+
+puis un essai sur un classeur connu, en comparant le résultat de l'étape finale du déroulé avec la valeur affichée dans Calc.
 
 ---
 
